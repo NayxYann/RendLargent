@@ -6,16 +6,17 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use jiff::civil::Date;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::calc::{self, Couple, Personal};
+use crate::journal::{self, Change, carried_id, new_id};
 use crate::model::*;
 use crate::month::{Month, date_in, parse_date};
 use crate::{Error, Result, money};
 
 /// Signature de nos fichiers (« RLGT ») : une sauvegarde d'autre chose est refusée.
 pub const APPLICATION_ID: i32 = 0x524C_4754;
-pub const SCHEMA: i32 = 1;
+pub const SCHEMA: i32 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL) STRICT;
@@ -88,6 +89,40 @@ CREATE TABLE savings (
 CREATE INDEX savings_month ON savings(month);
 ";
 
+/// Version 2 : chaque ligne porte la date de sa dernière modification et une
+/// marque de suppression ; les personnes ont leur table.
+const SCHEMA_V2: &str = "
+CREATE TABLE people (
+    id INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    private INTEGER NOT NULL DEFAULT 0,
+    code TEXT NOT NULL DEFAULT '',
+    recovery TEXT NOT NULL DEFAULT '',
+    stamp TEXT NOT NULL DEFAULT '',
+    deleted INTEGER NOT NULL DEFAULT 0
+) STRICT;
+DELETE FROM ops WHERE deleted = 1;
+ALTER TABLE ops ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ops ADD COLUMN stamp TEXT NOT NULL DEFAULT '';
+";
+
+/// Couleurs proposées pour les personnes (`ui/src/lib/people.ts`).
+pub const PEOPLE_COLORS: [&str; 12] = [
+    "bleu",
+    "orange",
+    "vert",
+    "violet",
+    "rose",
+    "rouge",
+    "turquoise",
+    "jaune",
+    "indigo",
+    "olive",
+    "brun",
+    "ardoise",
+];
+
 const DEFAULT_CATEGORIES: &[(CategoryKind, &str, i64)] = &[
     (CategoryKind::Revenu, "Salaire", 0),
     (CategoryKind::Revenu, "APL", 1),
@@ -116,6 +151,10 @@ const COLORS: i64 = 9;
 
 pub struct Store {
     pub(crate) conn: Connection,
+    /// Identifiant de cet ordinateur, dans la date de chaque modification.
+    device: String,
+    /// Dernière date donnée ou reçue.
+    clock: String,
 }
 
 /// Réglages de sécurité communs à toutes les connexions.
@@ -182,6 +221,63 @@ pub(crate) fn verify(conn: &Connection) -> Result<()> {
             Error::refused("Ce fichier est incomplet : il ne peut pas être utilisé.")
         })?;
     }
+    if version >= 2 {
+        for t in journal::TABLES {
+            conn.prepare(&format!("SELECT {}, stamp FROM {}", t.json_sql(""), t.name))
+                .map_err(|_| {
+                    Error::refused("Ce fichier est incomplet : il ne peut pas être utilisé.")
+                })?;
+        }
+    }
+    Ok(())
+}
+
+/// Amène une base d'une version précédente au format actuel.
+pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= SCHEMA {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    if version < 2 {
+        tx.execute_batch(SCHEMA_V2)?;
+        for t in journal::TABLES {
+            for col in [
+                "stamp TEXT NOT NULL DEFAULT ''",
+                "deleted INTEGER NOT NULL DEFAULT 0",
+            ] {
+                let name = col.split(' ').next().unwrap_or_default();
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                    [t.name, name],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    tx.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {col};", t.name))?;
+                }
+            }
+        }
+        // Les prénoms quittent les réglages.
+        let json: Option<String> = tx
+            .query_row("SELECT json FROM settings", [], |r| r.get(0))
+            .optional()?;
+        let old: serde_json::Value = json
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default();
+        for (i, color) in ["bleu", "orange"].iter().enumerate() {
+            let name = old["names"][i]
+                .as_str()
+                .map(clean)
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("Personne {}", i + 1));
+            tx.execute(
+                "INSERT INTO people (id, name, color) VALUES (?1, ?2, ?3)",
+                params![i as i64 + 1, name, color],
+            )?;
+        }
+    }
+    tx.pragma_update(None, "user_version", SCHEMA)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -207,7 +303,7 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(SCHEMA_V1)?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-            tx.pragma_update(None, "user_version", SCHEMA)?;
+            tx.pragma_update(None, "user_version", 1)?;
             for (kind, name, color) in DEFAULT_CATEGORIES {
                 tx.execute(
                     "INSERT INTO categories (kind, name, color) VALUES (?1, ?2, ?3)",
@@ -218,9 +314,118 @@ impl Store {
         } else {
             verify(&conn)?;
         }
-        // Les éléments supprimés à la dernière session ne sont plus annulables.
-        conn.execute("DELETE FROM ops WHERE deleted = 1", [])?;
-        Ok(Self { conn })
+        migrate(&mut conn)?;
+        let mut s = Self {
+            conn,
+            device: "00000000".into(),
+            clock: String::new(),
+        };
+        s.ready()?;
+        Ok(s)
+    }
+
+    /// À refaire quand le contenu de la base vient d'être remplacé.
+    pub(crate) fn ready(&mut self) -> Result<()> {
+        journal::install(&self.conn)?;
+        self.clock.clear();
+        for t in journal::TABLES {
+            let max: Option<String> =
+                self.conn
+                    .query_row(&format!("SELECT max(stamp) FROM {}", t.name), [], |r| {
+                        r.get(0)
+                    })?;
+            self.clock = std::mem::take(&mut self.clock).max(max.unwrap_or_default());
+        }
+        Ok(())
+    }
+
+    pub fn set_device(&mut self, device: &str) {
+        self.device = device.into();
+    }
+
+    // --- Actions, annuler, rétablir -------------------------------------------
+
+    /// Exécute une action d'un bloc : tout est enregistré, ou rien. Renvoie les
+    /// lignes modifiées.
+    ///
+    /// `auto` : préparation automatique d'un mois. Les lignes créées gardent la
+    /// date de celles qu'elles copient, si bien qu'une vraie saisie, faite sur un
+    /// autre ordinateur, passe toujours devant.
+    pub fn record<T>(
+        &mut self,
+        auto: bool,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, Vec<Change>)> {
+        self.conn
+            .execute_batch("SAVEPOINT action; PRAGMA defer_foreign_keys = ON;")?;
+        let result = (|| {
+            journal::start(&self.conn)?;
+            let value = f(self)?;
+            let changes = journal::stop(&self.conn)?;
+            let stamp = journal::next_stamp(&self.clock, &self.device);
+            for c in &changes {
+                if !(auto && c.before.is_none())
+                    && let Some(t) = journal::table(c.table)
+                {
+                    t.set_stamp(&self.conn, &c.key, &stamp)?;
+                }
+            }
+            self.conn.execute_batch("RELEASE action")?;
+            if !changes.is_empty() {
+                self.clock = stamp;
+            }
+            Ok((value, changes))
+        })();
+        if result.is_err() {
+            self.conn
+                .execute_batch("ROLLBACK TO action; RELEASE action")?;
+        }
+        result
+    }
+
+    /// Annule (ou rétablit) les modifications d'une action. Refusé si une de ces
+    /// lignes a changé depuis : on n'écrase jamais une saisie plus récente.
+    pub fn replay(&mut self, changes: &[Change], redo: bool) -> Result<()> {
+        self.record(false, |s| {
+            let month_of = |json: &str| -> Option<String> {
+                serde_json::from_str::<serde_json::Value>(json).ok()?["month"]
+                    .as_str()
+                    .map(String::from)
+            };
+            let own: HashSet<&str> = changes
+                .iter()
+                .filter(|c| c.table == "months")
+                .map(|c| c.key.as_str())
+                .collect();
+            for c in changes {
+                let t = journal::table(c.table).ok_or(Error::NotFound)?;
+                let now = t.read(&s.conn, &c.key)?.map(|r| r.0);
+                let erased = marked_deleted(&s.conn, &c.after)?;
+                let expected = if redo {
+                    c.before.as_ref().unwrap_or(&erased)
+                } else {
+                    &c.after
+                };
+                if now.as_ref() != Some(expected) {
+                    return Err(Error::refused(
+                        "Impossible : cette ligne a été modifiée entre-temps.",
+                    ));
+                }
+                if let Some(m) = month_of(&c.after).filter(|m| !own.contains(m.as_str()))
+                    && Self::month_state(&s.conn, m.parse()?)? == Some(true)
+                {
+                    return Err(Error::Closed(m.parse::<Month>()?.label()));
+                }
+                let target = if redo {
+                    &c.after
+                } else {
+                    c.before.as_ref().unwrap_or(&erased)
+                };
+                t.write(&s.conn, target, "")?;
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     // --- Réglages -----------------------------------------------------------
@@ -237,24 +442,6 @@ impl Store {
     }
 
     pub fn set_settings(&self, mut s: Settings) -> Result<Settings> {
-        let mut errors = BTreeMap::new();
-        for (i, n) in s.names.iter_mut().enumerate() {
-            *n = clean(n);
-            if n.is_empty() {
-                errors.insert(format!("name{}", i + 1), "Indiquez un prénom.".to_string());
-            } else if n.chars().count() > 30 {
-                errors.insert(format!("name{}", i + 1), "30 caractères au plus.".into());
-            }
-        }
-        if errors.is_empty() && fold(&s.names[0]) == fold(&s.names[1]) {
-            errors.insert(
-                "name2".into(),
-                "Les deux prénoms doivent être différents.".into(),
-            );
-        }
-        if !errors.is_empty() {
-            return Err(Error::Fields(errors));
-        }
         if !(1..=2).contains(&s.me) {
             s.me = 1;
         }
@@ -269,13 +456,71 @@ impl Store {
         Ok(s)
     }
 
+    // --- Personnes ------------------------------------------------------------
+
+    pub fn people(&self) -> Result<Vec<Person>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, name, color FROM people ORDER BY id")?;
+        let rows = st.query_map([], |r| {
+            Ok(Person {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                color: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Enregistre les deux personnes : prénoms et couleurs doivent différer.
+    pub fn set_people(&mut self, people: [PersonInput; 2]) -> Result<Vec<Person>> {
+        let mut errors = BTreeMap::new();
+        let names: Vec<String> = people.iter().map(|p| clean(&p.name)).collect();
+        for (i, n) in names.iter().enumerate() {
+            if n.is_empty() {
+                errors.insert(format!("name{}", i + 1), "Indiquez un prénom.".to_string());
+            } else if n.chars().count() > 30 {
+                errors.insert(format!("name{}", i + 1), "30 caractères au plus.".into());
+            }
+            if !PEOPLE_COLORS.contains(&people[i].color.as_str()) {
+                errors.insert(format!("color{}", i + 1), "Choisissez une couleur.".into());
+            }
+        }
+        if errors.is_empty() {
+            if fold(&names[0]) == fold(&names[1]) {
+                errors.insert(
+                    "name2".into(),
+                    "Les deux prénoms doivent être différents.".into(),
+                );
+            }
+            if people[0].color == people[1].color {
+                errors.insert(
+                    "color2".into(),
+                    "Choisissez une couleur différente pour chacun.".into(),
+                );
+            }
+        }
+        if !errors.is_empty() {
+            return Err(Error::Fields(errors));
+        }
+        for (i, p) in people.iter().enumerate() {
+            self.conn.execute(
+                "UPDATE people SET name = ?2, color = ?3 WHERE id = ?1 AND (name <> ?2 OR color <> ?3)",
+                params![i as i64 + 1, names[i], p.color],
+            )?;
+        }
+        self.people()
+    }
+
     // --- Catégories ---------------------------------------------------------
 
     pub fn categories(&self) -> Result<Vec<Category>> {
         let mut st = self.conn.prepare(
-            "SELECT id, kind, name, color, counted, archived,
-                    EXISTS (SELECT 1 FROM ops WHERE category_id = c.id)
-             FROM categories c ORDER BY id",
+            "SELECT id, kind, name, color, counted, archived OR deleted,
+                    EXISTS (SELECT 1 FROM ops WHERE category_id = c.id AND deleted = 0)
+             FROM categories c
+             WHERE deleted = 0 OR EXISTS (SELECT 1 FROM ops WHERE category_id = c.id AND deleted = 0)
+             ORDER BY id",
         )?;
         let rows = st.query_map([], |r| {
             Ok(Category {
@@ -353,17 +598,17 @@ impl Store {
             .archived
             .or(old.as_ref().map(|c| c.archived))
             .unwrap_or(false);
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let id = if let Some(id) = input.id {
             tx.execute(
-                "UPDATE categories SET name = ?2, color = ?3, counted = ?4, archived = ?5 WHERE id = ?1",
+                "UPDATE categories SET name = ?2, color = ?3, counted = ?4, archived = ?5, deleted = 0 WHERE id = ?1",
                 params![id, name, color, counted, archived],
             )?;
             id
         } else {
             tx.execute(
-                "INSERT INTO categories (kind, name, color, counted) VALUES (?1, ?2, ?3, ?4)",
-                params![kind.as_str(), name, color, counted],
+                "INSERT INTO categories (id, kind, name, color, counted) VALUES (?5, ?1, ?2, ?3, ?4)",
+                params![kind.as_str(), name, color, counted, new_id()],
             )?;
             let id = tx.last_insert_rowid();
             if kind == CategoryKind::Revenu {
@@ -379,8 +624,8 @@ impl Store {
         self.category(id)
     }
 
-    /// Supprime une catégorie. Si elle a servi, elle est seulement masquée pour
-    /// que l'historique reste intact. Renvoie vrai si elle a été masquée.
+    /// Masque une catégorie : l'historique reste intact. Renvoie vrai si elle a
+    /// servi (l'interface propose alors de la réafficher).
     pub fn delete_category(&self, id: i64) -> Result<bool> {
         let c = self.category(id)?;
         let left = self
@@ -391,13 +636,8 @@ impl Store {
         if left == 0 {
             return Err(Error::refused("Gardez au moins une catégorie de ce type."));
         }
-        if c.used {
-            self.conn
-                .execute("UPDATE categories SET archived = 1 WHERE id = ?1", [id])?;
-        } else {
-            self.conn
-                .execute("DELETE FROM categories WHERE id = ?1", [id])?;
-        }
+        self.conn
+            .execute("UPDATE categories SET archived = 1 WHERE id = ?1", [id])?;
         Ok(c.used)
     }
 
@@ -406,7 +646,7 @@ impl Store {
     pub fn months(&self) -> Result<Vec<MonthInfo>> {
         let mut st = self
             .conn
-            .prepare("SELECT id, closed FROM months ORDER BY id")?;
+            .prepare("SELECT id, closed FROM months WHERE deleted = 0 ORDER BY id")?;
         let rows = st.query_map([], |r| {
             Ok(MonthInfo {
                 id: r.get(0)?,
@@ -419,7 +659,7 @@ impl Store {
     fn month_state(conn: &Connection, m: Month) -> Result<Option<bool>> {
         Ok(conn
             .query_row(
-                "SELECT closed FROM months WHERE id = ?1",
+                "SELECT closed FROM months WHERE id = ?1 AND deleted = 0",
                 [m.to_string()],
                 |r| r.get(0),
             )
@@ -460,7 +700,7 @@ impl Store {
             }
         }
         list.reverse();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         for m in list {
             Self::insert_month(&tx, m)?;
         }
@@ -468,24 +708,30 @@ impl Store {
         Ok(())
     }
 
-    fn insert_month(tx: &Transaction, m: Month) -> Result<()> {
+    fn insert_month(tx: &Connection, m: Month) -> Result<()> {
         let id = m.to_string();
         // Le choix des revenus retenus suit le mois précédent (sinon le suivant).
         let model: Option<String> = tx
             .query_row(
-                "SELECT id FROM months ORDER BY (id < ?1) DESC,
+                "SELECT id FROM months WHERE deleted = 0 ORDER BY (id < ?1) DESC,
                         CASE WHEN id < ?1 THEN id END DESC, id ASC LIMIT 1",
                 [&id],
                 |r| r.get(0),
             )
             .optional()?;
-        tx.execute("INSERT INTO months (id) VALUES (?1)", [&id])?;
+        // Un mois dont la création avait été annulée revient à neuf.
         tx.execute(
-            "INSERT INTO month_counted (month, category_id, counted)
-             SELECT ?1, c.id, coalesce(
-                 (SELECT counted FROM month_counted WHERE month = ?2 AND category_id = c.id),
-                 c.counted)
-             FROM categories c WHERE c.kind = 'revenu'",
+            "INSERT INTO months (id) VALUES (?1)
+             ON CONFLICT (id) DO UPDATE SET closed = 0, deleted = 0",
+            [&id],
+        )?;
+        tx.execute(
+            "INSERT INTO month_counted (month, category_id, counted, stamp)
+             SELECT ?1, c.id, coalesce(p.counted, c.counted), coalesce(p.stamp, '')
+             FROM categories c
+             LEFT JOIN month_counted p ON p.month = ?2 AND p.category_id = c.id AND p.deleted = 0
+             WHERE c.kind = 'revenu' AND c.deleted = 0
+             ON CONFLICT (month, category_id) DO UPDATE SET counted = excluded.counted, deleted = 0",
             params![id, model],
         )?;
         for s in Self::missing_series(tx, m)? {
@@ -506,7 +752,7 @@ impl Store {
                AND NOT EXISTS (SELECT 1 FROM ops
                               WHERE series_id = o.series_id AND deleted = 0 AND month = ?1)
                AND NOT EXISTS (SELECT 1 FROM skips
-                              WHERE series_id = o.series_id AND month = ?1)
+                              WHERE series_id = o.series_id AND month = ?1 AND deleted = 0)
              ORDER BY o.day, o.id",
         )?;
         let rows = st.query_map([m.to_string()], |r| {
@@ -535,18 +781,29 @@ impl Store {
         // « day » garde le jour voulu : un prélèvement du 31 revient au 31
         // après être passé par le 28 février.
         conn.execute(
-            "INSERT INTO ops (month, kind, category_id, name, amount, date, day, person, series_id, in_personal, note)
-             SELECT ?2, kind, category_id, name, amount, ?3, day, person, series_id, in_personal, note
+            "INSERT INTO ops (id, month, kind, category_id, name, amount, date, day, person,
+                              series_id, in_personal, note, auto, stamp)
+             SELECT ?4, ?2, kind, category_id, name, amount, ?3, day, person,
+                    series_id, in_personal, note, 1, stamp
              FROM ops WHERE series_id = ?1 AND deleted = 0 AND month < ?2
-             ORDER BY month DESC LIMIT 1",
-            params![series, m.to_string(), m.day(day).to_string()],
+             ORDER BY month DESC LIMIT 1
+             ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, category_id = excluded.category_id,
+                 name = excluded.name, amount = excluded.amount, date = excluded.date,
+                 day = excluded.day, person = excluded.person, in_personal = excluded.in_personal,
+                 note = excluded.note, auto = 1, deleted = 0",
+            params![
+                series,
+                m.to_string(),
+                m.day(day).to_string(),
+                carried_id(series, &m.to_string())
+            ],
         )?;
         Ok(())
     }
 
     /// Ajoute au mois les récurrences manquantes choisies.
     pub fn add_missing(&mut self, m: Month, series: &[i64]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         Self::ensure_open(&tx, m)?;
         for s in Self::missing_series(&tx, m)? {
             if series.contains(&s.series_id) {
@@ -559,11 +816,12 @@ impl Store {
 
     /// Ne plus proposer ces récurrences pour ce mois.
     pub fn skip_missing(&mut self, m: Month, series: &[i64]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         Self::ensure_open(&tx, m)?;
         for s in series {
             tx.execute(
-                "INSERT OR IGNORE INTO skips (series_id, month) VALUES (?1, ?2)",
+                "INSERT INTO skips (series_id, month) VALUES (?1, ?2)
+                 ON CONFLICT (series_id, month) DO UPDATE SET deleted = 0",
                 params![s, m.to_string()],
             )?;
         }
@@ -573,7 +831,7 @@ impl Store {
 
     pub fn set_closed(&self, m: Month, closed: bool) -> Result<()> {
         let n = self.conn.execute(
-            "UPDATE months SET closed = ?2 WHERE id = ?1",
+            "UPDATE months SET closed = ?2 WHERE id = ?1 AND deleted = 0",
             params![m.to_string(), closed],
         )?;
         if n == 0 { Err(Error::NotFound) } else { Ok(()) }
@@ -584,11 +842,11 @@ impl Store {
         if c.kind != CategoryKind::Revenu {
             return Err(Error::refused("Ce n'est pas une catégorie de revenus."));
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         Self::ensure_open(&tx, m)?;
         tx.execute(
             "INSERT INTO month_counted (month, category_id, counted) VALUES (?1, ?2, ?3)
-             ON CONFLICT (month, category_id) DO UPDATE SET counted = excluded.counted",
+             ON CONFLICT (month, category_id) DO UPDATE SET counted = excluded.counted, deleted = 0",
             params![m.to_string(), category, counted],
         )?;
         tx.commit()?;
@@ -635,7 +893,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn op(&self, id: i64) -> Result<Op> {
+    pub(crate) fn op(&self, id: i64) -> Result<Op> {
         self.conn
             .query_row(&format!("{} AND o.id = ?1", Self::OP), [id], Self::op_from)
             .optional()?
@@ -725,14 +983,14 @@ impl Store {
             .unwrap_or(true);
 
         let m = month.to_string();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let id = if let Some(o) = &old {
             // Date inchangée : on garde le jour voulu d'origine (le 31, par exemple).
             let day_changed = o.date != date.to_string();
             tx.execute(
                 "UPDATE ops SET category_id = ?2, name = ?3, amount = ?4, date = ?5,
                         day = CASE WHEN ?6 THEN ?7 ELSE day END,
-                        person = ?8, in_personal = ?9, note = ?10 WHERE id = ?1",
+                        person = ?8, in_personal = ?9, note = ?10, auto = 0 WHERE id = ?1",
                 params![
                     o.id,
                     category.id,
@@ -749,11 +1007,12 @@ impl Store {
             o.id
         } else {
             tx.execute(
-                "INSERT INTO ops (month, kind, category_id, name, amount, date, day, person, in_personal, note)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO ops (id, month, kind, category_id, name, amount, date, day, person, in_personal, note)
+                 VALUES (?11, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     m, kind.as_str(), category.id, name, amount, date.to_string(),
-                    day_of(date), person, in_personal, note
+                    day_of(date), person, in_personal, note,
+                    new_id()
                 ],
             )?;
             tx.last_insert_rowid()
@@ -768,7 +1027,7 @@ impl Store {
                     tx.execute("UPDATE series SET end_month = NULL WHERE id = ?1", [s])?;
                 }
                 (true, None) => {
-                    tx.execute("INSERT INTO series (end_month) VALUES (NULL)", [])?;
+                    tx.execute("INSERT INTO series (id) VALUES (?1)", [new_id()])?;
                     let s = tx.last_insert_rowid();
                     tx.execute("UPDATE ops SET series_id = ?2 WHERE id = ?1", [id, s])?;
                 }
@@ -789,7 +1048,7 @@ impl Store {
     pub fn delete_op(&mut self, id: i64, mode: DeleteMode) -> Result<()> {
         let o = self.op(id)?;
         let month: Month = o.month.parse()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         Self::ensure_open(&tx, month)?;
         tx.execute("UPDATE ops SET deleted = 1 WHERE id = ?1", [id])?;
         let series: Option<i64> =
@@ -798,7 +1057,8 @@ impl Store {
             })?;
         if let Some(s) = series {
             tx.execute(
-                "INSERT OR IGNORE INTO skips (series_id, month) VALUES (?1, ?2)",
+                "INSERT INTO skips (series_id, month) VALUES (?1, ?2)
+                 ON CONFLICT (series_id, month) DO UPDATE SET deleted = 0",
                 params![s, o.month],
             )?;
             if mode == DeleteMode::Suite {
@@ -810,33 +1070,6 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
-    }
-
-    /// Annule la dernière suppression de cette opération.
-    pub fn restore_op(&mut self, id: i64, mode: DeleteMode) -> Result<Op> {
-        let (month, series): (String, Option<i64>) = self
-            .conn
-            .query_row(
-                "SELECT month, series_id FROM ops WHERE id = ?1 AND deleted = 1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or(Error::NotFound)?;
-        let tx = self.conn.transaction()?;
-        Self::ensure_open(&tx, month.parse()?)?;
-        if let Some(s) = series {
-            tx.execute(
-                "DELETE FROM skips WHERE series_id = ?1 AND month = ?2",
-                params![s, month],
-            )?;
-            if mode == DeleteMode::Suite {
-                tx.execute("UPDATE series SET end_month = NULL WHERE id = ?1", [s])?;
-            }
-        }
-        tx.execute("UPDATE ops SET deleted = 0 WHERE id = ?1", [id])?;
-        tx.commit()?;
-        self.op(id)
     }
 
     pub fn search(&self, q: &Query) -> Result<Vec<Op>> {
@@ -896,8 +1129,14 @@ impl Store {
             return Err(Error::Fields(errors));
         };
         self.conn.execute(
-            "INSERT INTO transfers (month, person, amount, date) VALUES (?1, ?2, ?3, ?4)",
-            params![month.to_string(), input.from, amount, date.to_string()],
+            "INSERT INTO transfers (id, month, person, amount, date) VALUES (?5, ?1, ?2, ?3, ?4)",
+            params![
+                month.to_string(),
+                input.from,
+                amount,
+                date.to_string(),
+                new_id()
+            ],
         )?;
         Ok(Transfer {
             id: self.conn.last_insert_rowid(),
@@ -916,22 +1155,24 @@ impl Store {
         let month: String = self
             .conn
             .query_row(
-                &format!("SELECT month FROM {table} WHERE id = ?1"),
+                &format!("SELECT month FROM {table} WHERE id = ?1 AND deleted = 0"),
                 [id],
                 |r| r.get(0),
             )
             .optional()?
             .ok_or(Error::NotFound)?;
         Self::ensure_open(&self.conn, month.parse()?)?;
-        self.conn
-            .execute(&format!("DELETE FROM {table} WHERE id = ?1"), [id])?;
+        self.conn.execute(
+            &format!("UPDATE {table} SET deleted = 1 WHERE id = ?1"),
+            [id],
+        )?;
         Ok(())
     }
 
     pub fn transfers(&self, m: Option<Month>) -> Result<Vec<Transfer>> {
         let mut st = self.conn.prepare(
             "SELECT id, month, person, amount, date FROM transfers
-             WHERE ?1 IS NULL OR month = ?1 ORDER BY date, id",
+             WHERE deleted = 0 AND (?1 IS NULL OR month = ?1) ORDER BY date, id",
         )?;
         let rows = st.query_map([m.map(|m| m.to_string())], |r| {
             Ok(Transfer {
@@ -950,9 +1191,10 @@ impl Store {
     pub fn goals(&self) -> Result<Vec<Goal>> {
         let mut st = self.conn.prepare(
             "SELECT g.id, g.name, g.owner, g.target, g.deadline, g.initial, g.archived,
-                    coalesce((SELECT sum(amount) FROM savings WHERE goal_id = g.id AND person = 1), 0),
-                    coalesce((SELECT sum(amount) FROM savings WHERE goal_id = g.id AND person = 2), 0)
-             FROM goals g ORDER BY g.owner, g.id",
+                    coalesce((SELECT sum(amount) FROM savings WHERE goal_id = g.id AND person = 1 AND deleted = 0), 0),
+                    coalesce((SELECT sum(amount) FROM savings WHERE goal_id = g.id AND person = 2 AND deleted = 0), 0),
+                    EXISTS (SELECT 1 FROM savings WHERE goal_id = g.id AND deleted = 0)
+             FROM goals g WHERE g.deleted = 0 ORDER BY g.owner, g.id",
         )?;
         let rows = st.query_map([], |r| {
             let by_person: [i64; 2] = [r.get(7)?, r.get(8)?];
@@ -967,6 +1209,7 @@ impl Store {
                 saved: initial + by_person[0] + by_person[1],
                 by_person,
                 archived: r.get(6)?,
+                used: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1036,30 +1279,21 @@ impl Store {
             g.id
         } else {
             self.conn.execute(
-                "INSERT INTO goals (name, owner, target, deadline, initial) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![name, owner, target, deadline, initial],
+                "INSERT INTO goals (id, name, owner, target, deadline, initial) VALUES (?6, ?1, ?2, ?3, ?4, ?5)",
+                params![name, owner, target, deadline, initial, new_id()],
             )?;
             self.conn.last_insert_rowid()
         };
         self.goal(id)
     }
 
-    /// Range un objectif qui a servi, ou supprime celui qui est vide.
-    /// Renvoie vrai s'il a été rangé.
+    /// Range un objectif. Renvoie vrai s'il a servi : il reste alors listé parmi
+    /// les objectifs rangés.
     pub fn delete_goal(&self, id: i64) -> Result<bool> {
-        self.goal(id)?;
-        let used: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM savings WHERE goal_id = ?1)",
-            [id],
-            |r| r.get(0),
-        )?;
-        let sql = if used {
-            "UPDATE goals SET archived = 1 WHERE id = ?1"
-        } else {
-            "DELETE FROM goals WHERE id = ?1"
-        };
-        self.conn.execute(sql, [id])?;
-        Ok(used)
+        let g = self.goal(id)?;
+        self.conn
+            .execute("UPDATE goals SET archived = 1 WHERE id = ?1", [id])?;
+        Ok(g.used)
     }
 
     pub fn unarchive_goal(&self, id: i64) -> Result<()> {
@@ -1102,8 +1336,15 @@ impl Store {
             return Err(Error::Fields(errors));
         };
         self.conn.execute(
-            "INSERT INTO savings (goal_id, month, person, amount, date) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![goal.id, month.to_string(), person, amount, date.to_string()],
+            "INSERT INTO savings (id, goal_id, month, person, amount, date) VALUES (?6, ?1, ?2, ?3, ?4, ?5)",
+            params![
+                goal.id,
+                month.to_string(),
+                person,
+                amount,
+                date.to_string(),
+                new_id()
+            ],
         )?;
         Ok(Saving {
             id: self.conn.last_insert_rowid(),
@@ -1132,7 +1373,7 @@ impl Store {
     pub fn savings(&self, m: Option<Month>) -> Result<Vec<Saving>> {
         let mut st = self.conn.prepare(
             "SELECT id, goal_id, month, person, amount, date FROM savings
-             WHERE ?1 IS NULL OR month = ?1 ORDER BY date DESC, id DESC",
+             WHERE deleted = 0 AND (?1 IS NULL OR month = ?1) ORDER BY date DESC, id DESC",
         )?;
         let rows = st.query_map([m.map(|m| m.to_string())], |r| {
             Ok(Saving {
@@ -1152,7 +1393,7 @@ impl Store {
     fn counted(&self, m: Month) -> Result<HashSet<i64>> {
         let mut st = self
             .conn
-            .prepare("SELECT category_id FROM month_counted WHERE month = ?1 AND counted = 1")?;
+            .prepare("SELECT category_id FROM month_counted WHERE month = ?1 AND counted = 1 AND deleted = 0")?;
         let rows = st.query_map([m.to_string()], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -1258,6 +1499,11 @@ impl Store {
         }
         Ok(out)
     }
+}
+
+/// La même ligne, marquée supprimée.
+fn marked_deleted(conn: &Connection, json: &str) -> Result<String> {
+    Ok(conn.query_row("SELECT json_set(?1, '$.deleted', 1)", [json], |r| r.get(0))?)
 }
 
 fn kind_col(r: &Row, i: usize) -> rusqlite::Result<Kind> {

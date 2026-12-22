@@ -1,19 +1,16 @@
 <script lang="ts">
-  import { day, euros, input, longDate, monthName, ofMonth, sum } from '../lib/format'
+  import { day, euros, longDate, monthName, ofMonth, sum } from '../lib/format'
   import { act, app, ask, guard, name, toast, write } from '../lib/state.svelte'
   import type { Goal, Saving } from '../lib/types'
   import TimeChart from '../charts/TimeChart.svelte'
   import Band from '../parts/Band.svelte'
   import Icon from '../parts/Icon.svelte'
 
-  const s = $derived(app.boot!.settings)
   const v = $derived(app.view!)
-  const visible = $derived(app.goals.filter((g) => g.owner === 0 || g.owner === s.me || s.partner))
-  const goals = $derived(visible.filter((g) => !g.archived))
-  const old = $derived(visible.filter((g) => g.archived))
-  const people = $derived(s.partner ? [1, 2] : [s.me])
+  const goals = $derived(app.goals.filter((g) => !g.archived))
+  const old = $derived(app.goals.filter((g) => g.archived && g.used))
   const total = $derived(sum(goals.map((g) => g.saved)))
-  const month = $derived(v.savings.filter((x) => visible.some((g) => g.id === x.goalId)))
+  const month = $derived(v.savings)
   const locked = $derived(v.closed || !v.exists)
   const rows = $derived(app.history.slice(-12))
   const goalName = (id: number) => app.goals.find((g) => g.id === id)?.name ?? ''
@@ -33,7 +30,7 @@
   const removeSaving = (x: Saving) =>
     guard(async () => {
       await write('saving_delete', { id: x.id })
-      toast('Mouvement supprimé.', { undo: () => act('saving_add', { ...x, amount: input(Math.abs(x.amount)), withdraw: x.amount < 0 }) })
+      toast('Mouvement supprimé.', { undo: true })
     })
 </script>
 
@@ -92,7 +89,7 @@
       <section class="card">
         <div class="head"><h2>Mis de côté chaque mois</h2></div>
         <TimeChart kind="barres" months={rows.map((r) => r.month)} current={app.month} height={200}
-          series={people.map((p) => ({ name: name(p), color: `var(--p${p})`, values: rows.map((r) => r.personal[p - 1].saved) }))} />
+          series={[1, 2].map((p) => ({ name: name(p), color: `var(--p${p})`, values: rows.map((r) => r.personal[p - 1].saved) }))} />
       </section>
     </div>
   {/if}

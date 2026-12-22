@@ -1,16 +1,17 @@
 <script lang="ts">
   import { native, api, inApp } from '../lib/api'
-  import { longDate } from '../lib/format'
+  import { longDate, of } from '../lib/format'
   import { act, app, ask, categoriesOf, checkUpdate, fieldsOf, guard, installUpdate, name, reload, saveSettings, toast, write } from '../lib/state.svelte'
   import type { BackupFile, Category, CategoryKind, Settings } from '../lib/types'
   import Band from '../parts/Band.svelte'
+  import ColorPick from '../parts/ColorPick.svelte'
   import Field from '../parts/Field.svelte'
   import Icon from '../parts/Icon.svelte'
   import Segmented from '../parts/Segmented.svelte'
   import Toggle from '../parts/Toggle.svelte'
 
   const s = $derived(app.boot!.settings)
-  let names = $state<[string, string]>([...app.boot!.settings.names])
+  let people = $state(app.boot!.people.map((p) => ({ name: p.name, color: p.color })))
   let nameErrors = $state<Record<string, string>>({})
   let backups = $state<BackupFile[]>([])
   let removable = $state(false)
@@ -21,12 +22,12 @@
     if (inApp) guard(async () => { removable = await native<boolean>('can_uninstall') })
   })
 
-  async function saveNames() {
-    if (names[0] === s.names[0] && names[1] === s.names[1]) return
+  async function savePeople() {
+    if (people.every((p, i) => p.name === app.boot!.people[i].name && p.color === app.boot!.people[i].color)) return
     try {
-      await saveSettings({ names: $state.snapshot(names) as [string, string] })
+      await write('people', { people: $state.snapshot(people) })
       nameErrors = {}
-      toast('Prénoms enregistrés.')
+      toast('Profils enregistrés.')
     } catch (e) {
       nameErrors = fieldsOf(e)
     }
@@ -44,7 +45,7 @@
   let freshError = $state('')
   let editing = $state(0)
   let editText = $state('')
-  const hidden = $derived(app.boot!.categories.filter((c) => c.kind === family && c.archived))
+  const hidden = $derived(app.boot!.categories.filter((c) => c.kind === family && c.archived && c.used))
   async function addCategory() {
     try {
       await write('category_save', { kind: family, name: fresh })
@@ -61,7 +62,7 @@
   const removeCategory = (c: Category) =>
     guard(async () => {
       const kept = await write<boolean>('category_delete', { id: c.id })
-      toast(kept ? `« ${c.name} » a déjà servi : elle est masquée, l'historique ne change pas.` : `« ${c.name} » supprimée.`)
+      toast(kept ? `« ${c.name} » a déjà servi : elle est masquée, l'historique ne change pas.` : `« ${c.name} » supprimée.`, { undo: true })
     })
   const focus = (n: HTMLInputElement) => n.select()
 
@@ -70,7 +71,7 @@
   const afterRestore = async () => {
     app.month = ''
     await reload()
-    names = [...app.boot!.settings.names]
+    people = app.boot!.people.map((p) => ({ name: p.name, color: p.color }))
     await refresh()
     toast('Sauvegarde restaurée.')
   }
@@ -100,12 +101,15 @@
     <section class="card stack">
       <h2>Vous deux</h2>
       <div class="two">
-        <Field label="Personne 1" error={nameErrors.name1}><input class="input" maxlength="30" bind:value={names[0]} onblur={saveNames} /></Field>
-        <Field label="Personne 2" error={nameErrors.name2}><input class="input" maxlength="30" bind:value={names[1]} onblur={saveNames} /></Field>
+        {#each people as p, i (i)}
+          <div class="person">
+            <Field label="Personne {i + 1}" error={nameErrors[`name${i + 1}`]}><input class="input" maxlength="30" bind:value={p.name} onblur={savePeople} /></Field>
+            <ColorPick label="Couleur {of(p.name)}" value={p.color} taken={people[1 - i].color} onchange={(c) => { p.color = c; savePeople() }} />
+          </div>
+        {/each}
       </div>
-      <div class="line"><span class="label">Le budget personnel est celui de</span>
-        <Segmented label="Le budget personnel est celui de" value={s.me} onchange={(v) => { app.who = v; set({ me: v }) }} options={[1, 2].map((p) => ({ value: p, label: name(p), color: `var(--p${p})` }))} /></div>
-      <Toggle checked={s.partner} onchange={(v) => set({ partner: v })} label="Suivre aussi le budget personnel de {name(3 - s.me)}" hint="Dans un espace séparé, jamais mélangé au vôtre. Le désactiver masque ses opérations sans les effacer." />
+      <div class="line"><span class="label">Qui utilise cet ordinateur</span>
+        <Segmented label="Qui utilise cet ordinateur" value={s.me} onchange={(v) => { app.who = v; set({ me: v }) }} options={[1, 2].map((p) => ({ value: p, label: name(p), color: `var(--p${p})` }))} /></div>
     </section>
 
     <section class="card stack">
@@ -114,7 +118,7 @@
         <Segmented label="Thème" value={s.theme} onchange={(v) => set({ theme: v })} options={[{ value: 'systeme', label: 'Comme Windows' }, { value: 'clair', label: 'Clair' }, { value: 'sombre', label: 'Sombre' }]} /></div>
       <Toggle checked={s.overview} onchange={(v) => set({ overview: v })} label="Onglet Vue d'ensemble" />
       <Toggle checked={s.savings} onchange={(v) => set({ savings: v })} label="Onglet Épargne" hint="Le désactiver masque les objectifs sans les effacer." />
-      <p class="muted small">Raccourcis : Ctrl + N ajoute une dépense, Ctrl + F recherche, Alt + flèches change de mois, Ctrl + 1 à 4 change d'onglet.</p>
+      <p class="muted small">Raccourcis : Ctrl + Z annule, Ctrl + Y rétablit, Ctrl + N ajoute une dépense, Ctrl + F recherche, Alt + flèches change de mois, Ctrl + 1 à 4 change d'onglet.</p>
     </section>
 
     <section class="card stack">
@@ -190,6 +194,7 @@
 <style>
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(470px, 100%), 1fr)); gap: 18px; align-items: start; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .person { display: grid; gap: 12px; align-content: start; }
   .line { display: grid; gap: 6px; justify-items: start; }
   .label { font-weight: 600; font-size: 14px; }
   ul { list-style: none; margin: 0; padding: 0; }

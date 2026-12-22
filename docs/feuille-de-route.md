@@ -4,6 +4,12 @@
 
 - **Alpha 0.0.1** : tout le cahier des charges (budget couple, budget personnel,
   mois, récurrences, graphiques, épargne, sauvegardes, installeur, mises à jour).
+- **Alpha 0.0.2** : budget personnel de chacun, couleurs, annuler / rétablir.
+
+## En cours
+
+- **Alpha 0.0.3** : sessions, et partage entre deux ordinateurs par un dossier
+  chiffré (iCloud, OneDrive…).
 
 ## Idées pour la suite
 

@@ -7,6 +7,26 @@ fichier.
 
 ## [Non publié]
 
+## [0.0.2] — 2026-12-23 · Chacun sa couleur
+
+### Ajouté
+
+- Budget personnel : un affichage pour chacun, avec le choix entre les deux en
+  haut de la page. Le bandeau prend la couleur de la personne et montre son
+  prénom en grand.
+- Une couleur par personne, à choisir parmi douze (Réglages, ou au premier
+  démarrage). Elle est reprise partout : barres, pastilles, graphiques.
+- Annuler et rétablir : flèches en haut de l'application, `Ctrl Z` et `Ctrl Y`.
+  Tout ce qui touche au budget est concerné, y compris une clôture ou la création
+  d'un mois.
+- Vue d'ensemble du foyer, ou d'une seule personne.
+
+### Modifié
+
+- Le réglage « suivre le budget du conjoint » disparaît : les deux budgets
+  personnels sont toujours là, chacun dans son espace.
+- Les données de la 0.0.1 sont converties au premier démarrage.
+
 ## [0.0.1] — 2026-12-22 · Premiers comptes
 
 ### Ajouté

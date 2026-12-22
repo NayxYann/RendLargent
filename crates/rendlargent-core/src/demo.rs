@@ -11,11 +11,15 @@ use crate::store::Store;
 
 pub fn fill(s: &mut Store, today: Date) -> Result<()> {
     s.set_settings(Settings {
-        names: ["Alex".into(), "Camille".into()],
-        partner: true,
         ready: true,
         ..Default::default()
     })?;
+    s.set_people(
+        [("Alex", "bleu"), ("Camille", "orange")].map(|(n, c)| PersonInput {
+            name: n.into(),
+            color: c.into(),
+        }),
+    )?;
     let current = Month::of(today);
     let mut m = current;
     for _ in 0..7 {

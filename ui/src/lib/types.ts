@@ -4,15 +4,14 @@ export type CategoryKind = 'revenu' | 'commune' | 'personnelle'
 export type Pair = [number, number]
 
 export interface Settings {
-  names: [string, string]
   me: number
-  partner: boolean
   overview: boolean
   savings: boolean
   theme: 'systeme' | 'clair' | 'sombre'
   autoUpdate: boolean
   ready: boolean
 }
+export interface Person { id: number; name: string; color: string }
 export interface Category {
   id: number
   kind: CategoryKind
@@ -94,12 +93,17 @@ export interface Goal {
   saved: number
   byPerson: Pair
   archived: boolean
+  used: boolean
 }
 export interface Boot {
   version: string
   today: string
   currentMonth: string
   settings: Settings
+  people: Person[]
+  /** Prochaine action à annuler, à rétablir. */
+  undo: string | null
+  redo: string | null
   months: MonthInfo[]
   categories: Category[]
   broken?: string

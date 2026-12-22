@@ -26,9 +26,6 @@
     })
     return () => { live = false }
   })
-  // Les opérations du conjoint restent cachées si son suivi est désactivé.
-  const s = $derived(app.boot!.settings)
-  const shown = $derived(found.filter((o) => s.partner || o.person === s.me || o.kind === 'commune' || o.kind === 'revenu'))
   function open(o: Op) {
     app.page = (o.kind === 'personnelle' || o.kind === 'revenu_perso' ? 'perso' : 'couple') as Page
     if (app.page === 'perso') app.who = o.person
@@ -50,13 +47,13 @@
 
 <main>
   <section class="card">
-    {#if shown.length}
-      <div class="head"><h2>{plural(shown.length, 'opération', 'opérations')}{found.length >= 500 ? ' (les 500 plus récentes)' : ''}</h2>
-        {#if kind}<b class="num">Total {euros(sum(shown.map((o) => o.amount)))}</b>{/if}</div>
+    {#if found.length}
+      <div class="head"><h2>{plural(found.length, 'opération', 'opérations')}{found.length >= 500 ? ' (les 500 plus récentes)' : ''}</h2>
+        {#if kind}<b class="num">Total {euros(sum(found.map((o) => o.amount)))}</b>{/if}</div>
       <table>
         <thead><tr><th>Mois</th><th>Date</th><th>Nom</th><th>Type</th><th>Catégorie</th><th>Personne</th><th class="r">Montant</th></tr></thead>
         <tbody>
-          {#each shown as o (o.id)}
+          {#each found as o (o.id)}
             <tr>
               <td><button type="button" class="link" title="Ouvrir ce mois" onclick={() => open(o)}>{cap(monthName(o.month))}</button></td>
               <td class="muted">{day(o.date)}</td>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { euros, input, lastDay, monthName } from '../lib/format'
-  import { app, categoriesOf, familyOf, fieldsOf, guard, isMe, name, reload, toast, write } from '../lib/state.svelte'
+  import { euros, input, lastDay, monthName, of } from '../lib/format'
+  import { app, categoriesOf, familyOf, fieldsOf, guard, name, reload, toast, write } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import type { Category, Kind, Op } from '../lib/types'
   import Field from './Field.svelte'
@@ -132,7 +132,7 @@
 
     {#if errors._}<p class="bad" role="alert">{errors._}</p>{/if}
     <div class="row wrap end">
-      <span class="muted small grow">{monthName(month)}{kind === 'personnelle' || kind === 'revenu_perso' ? (isMe(f.person) ? '' : `, budget de ${name(f.person)}`) : ''}</span>
+      <span class="muted small grow">{monthName(month)}{kind === 'personnelle' || kind === 'revenu_perso' ? `, budget ${of(name(f.person))}` : ''}</span>
       {#if !op}<button type="button" class="btn" disabled={busy} onclick={() => save(true)}>Ajouter et continuer</button>{/if}
       <button class="btn main" disabled={busy}>{op ? 'Enregistrer' : 'Ajouter'}</button>
     </div>

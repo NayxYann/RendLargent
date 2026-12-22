@@ -14,6 +14,7 @@ import list from 'lucide-static/icons/list.svg?raw'
 import lock from 'lucide-static/icons/lock.svg?raw'
 import next from 'lucide-static/icons/chevron-right.svg?raw'
 import person from 'lucide-static/icons/user-round.svg?raw'
+import redo from 'lucide-static/icons/redo-2.svg?raw'
 import repeat from 'lucide-static/icons/repeat.svg?raw'
 import restore from 'lucide-static/icons/history.svg?raw'
 import savings from 'lucide-static/icons/piggy-bank.svg?raw'
@@ -22,11 +23,12 @@ import settings from 'lucide-static/icons/settings.svg?raw'
 import transfer from 'lucide-static/icons/arrow-right-left.svg?raw'
 import trash from 'lucide-static/icons/trash-2.svg?raw'
 import two from 'lucide-static/icons/users-round.svg?raw'
+import undo from 'lucide-static/icons/undo-2.svg?raw'
 import unlock from 'lucide-static/icons/lock-open.svg?raw'
 import view from 'lucide-static/icons/layout-dashboard.svg?raw'
 
 export const icons = {
   add, alert, back, chart, check, close, down, download, edit, folder, info, list, lock, next, person,
-  repeat, restore, savings, search, settings, transfer, trash, two, unlock, view,
+  redo, repeat, restore, savings, search, settings, transfer, trash, two, undo, unlock, view,
 }
 export type IconName = keyof typeof icons
