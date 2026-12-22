@@ -120,7 +120,7 @@ pub fn list(backups: &Path) -> Vec<BackupFile> {
                 return None;
             }
             let date = rest.get(..10)?.to_string();
-            chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()?;
+            crate::month::parse_date(&date).ok()?;
             Some(BackupFile {
                 kind: kind.into(),
                 date,

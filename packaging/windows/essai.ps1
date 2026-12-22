@@ -38,7 +38,8 @@ function Uninstall { Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILEN
 Install 'première installation'
 Check (Test-Path "$data\budget.db") 'budget créé'
 Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RendLargent.lnk") 'raccourci du menu Démarrer'
-Check (Test-Path "$([Environment]::GetFolderPath('Desktop'))\RendLargent.lnk" -PathType Leaf) 'raccourci du bureau' 
+# Installation silencieuse (mises à jour) : l'icône du bureau ne revient pas toute seule.
+Check (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\RendLargent.lnk")) "pas d'icône du bureau imposée"
 Start-Sleep 3
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

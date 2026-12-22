@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveDate;
+use jiff::{ZonedDateTime, civil::Date};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -39,7 +39,7 @@ pub struct Engine {
     /// `Err` : la base est illisible, l'interface propose une récupération.
     store: std::result::Result<Store, String>,
     /// Date imposée (essais et démonstration).
-    today: Option<NaiveDate>,
+    today: Option<Date>,
 }
 
 #[derive(Deserialize)]
@@ -88,7 +88,7 @@ fn out<T: Serialize>(v: T) -> Result<Value> {
 }
 
 impl Engine {
-    pub fn open(dir: &Path, today: Option<NaiveDate>) -> Self {
+    pub fn open(dir: &Path, today: Option<Date>) -> Self {
         let mut e = Self {
             dir: dir.to_path_buf(),
             store: Store::open(&paths::database(dir)).map_err(|e| e.to_string()),
@@ -103,9 +103,8 @@ impl Engine {
         e
     }
 
-    pub fn today(&self) -> NaiveDate {
-        self.today
-            .unwrap_or_else(|| chrono::Local::now().date_naive())
+    pub fn today(&self) -> Date {
+        self.today.unwrap_or_else(|| ZonedDateTime::now().date())
     }
 
     pub fn dir(&self) -> &Path {
@@ -141,7 +140,7 @@ impl Engine {
         format!(
             "{}-{}",
             self.today(),
-            chrono::Local::now().format("%H%M%S%3f")
+            ZonedDateTime::now().strftime("%H%M%S%3f")
         )
     }
 

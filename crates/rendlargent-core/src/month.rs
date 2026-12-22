@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 
 use crate::Error;
 
@@ -33,10 +33,10 @@ impl Month {
         ((2000..=2100).contains(&year) && (1..=12).contains(&month)).then_some(Self { year, month })
     }
 
-    pub fn of(date: NaiveDate) -> Self {
+    pub fn of(date: Date) -> Self {
         Self {
-            year: date.year(),
-            month: date.month(),
+            year: date.year().into(),
+            month: date.month().unsigned_abs().into(),
         }
     }
 
@@ -64,17 +64,19 @@ impl Month {
         other.index() - self.index()
     }
 
+    fn first(self) -> Date {
+        // Année et mois sont bornés par `new` : la date existe toujours.
+        Date::new(self.year as i16, self.month as i8, 1).unwrap_or(Date::ZERO)
+    }
+
     pub fn days(self) -> u32 {
-        let next = self.next();
-        NaiveDate::from_ymd_opt(next.year, next.month, 1)
-            .and_then(|d| d.pred_opt())
-            .map_or(28, |d| d.day())
+        self.first().days_in_month().unsigned_abs().into()
     }
 
     /// Le jour demandé, ramené au dernier jour du mois s'il n'existe pas.
-    pub fn day(self, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(self.year, self.month, day.clamp(1, self.days()))
-            .unwrap_or(NaiveDate::MIN)
+    pub fn day(self, day: u32) -> Date {
+        let day = day.clamp(1, self.days()) as i8;
+        self.first().with().day(day).build().unwrap_or(self.first())
     }
 
     /// « décembre 2026 »
@@ -104,10 +106,17 @@ impl FromStr for Month {
     }
 }
 
+/// Date au format « 2026-12-22 », de l'an 2000 à 2100.
+pub fn parse_date(text: &str) -> Result<Date, String> {
+    Date::strptime("%Y-%m-%d", text.trim())
+        .ok()
+        .filter(|d| (2000..=2100).contains(&d.year()))
+        .ok_or_else(|| "Indiquez une date valide.".to_string())
+}
+
 /// Date d'une opération : elle doit appartenir au mois affiché.
-pub fn date_in(month: Month, text: &str) -> Result<NaiveDate, String> {
-    let d = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
-        .map_err(|_| "Indiquez une date valide.".to_string())?;
+pub fn date_in(month: Month, text: &str) -> Result<Date, String> {
+    let d = parse_date(text)?;
     if Month::of(d) != month {
         return Err(format!(
             "La date doit être en {}. Pour un autre mois, changez d'abord de mois.",

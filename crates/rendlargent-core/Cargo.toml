@@ -9,8 +9,8 @@ publish = false
 description = "Cœur de RendLargent : calculs au centime, base locale, sauvegardes, mises à jour."
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "6"
+jiff = "1.1.1"
 log = "0.4"
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 semver = "1"

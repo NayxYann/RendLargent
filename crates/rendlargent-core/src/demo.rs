@@ -2,14 +2,14 @@
 //! N'écrit jamais dans les données de l'utilisateur : l'appelant fournit une
 //! base à part.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::Result;
 use crate::model::*;
 use crate::month::Month;
 use crate::store::Store;
 
-pub fn fill(s: &mut Store, today: NaiveDate) -> Result<()> {
+pub fn fill(s: &mut Store, today: Date) -> Result<()> {
     s.set_settings(Settings {
         names: ["Alex".into(), "Camille".into()],
         partner: true,

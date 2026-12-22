@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::calc::{self, Couple, Personal};
 use crate::model::*;
-use crate::month::{Month, date_in};
+use crate::month::{Month, date_in, parse_date};
 use crate::{Error, Result, money};
 
 /// Signature de nos fichiers (« RLGT ») : une sauvegarde d'autre chose est refusée.
@@ -885,7 +885,7 @@ impl Store {
             errors.insert("amount".to_string(), e.clone());
         }
         // Un virement se fait souvent au début du mois suivant : date libre.
-        let date = free_date(&input.date);
+        let date = parse_date(&input.date);
         if let Err(e) = &date {
             errors.insert("date".into(), e.clone());
         }
@@ -1005,7 +1005,7 @@ impl Store {
         let deadline = if input.deadline.trim().is_empty() {
             None
         } else {
-            match free_date(&input.deadline) {
+            match parse_date(&input.deadline) {
                 Ok(d) => Some(d.to_string()),
                 Err(e) => {
                     errors.insert("deadline".into(), e);
@@ -1266,16 +1266,8 @@ fn kind_col(r: &Row, i: usize) -> rusqlite::Result<Kind> {
         .ok_or_else(|| rusqlite::Error::InvalidColumnType(i, s, rusqlite::types::Type::Text))
 }
 
-fn day_of(d: NaiveDate) -> u32 {
-    use chrono::Datelike;
+fn day_of(d: Date) -> i8 {
     d.day()
-}
-
-fn free_date(text: &str) -> std::result::Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
-        .ok()
-        .filter(|d| Month::of(*d) >= Month::new(2000, 1).unwrap_or(Month::of(*d)))
-        .ok_or_else(|| "Indiquez une date valide.".into())
 }
 
 /// Espaces superflus et caractères invisibles retirés.
