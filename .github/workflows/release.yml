@@ -1,0 +1,111 @@
+# Publication d'une version, automatique : à chaque push sur main, si la version
+# de Cargo.toml n'a pas encore de Release, on construit et on essaie l'installeur
+# Windows, puis on crée l'étiquette vX.Y.Z et la Release GitHub avec les notes
+# tirées de CHANGELOG.md. Chaque fichier reçoit une attestation de provenance
+# (vérifiable avec `gh attestation verify`).
+# Publier = fusionner une PR qui change la version dans Cargo.toml.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Contrôle de la version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      alpha: ${{ steps.v.outputs.alpha }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        name: Nouvelle version ?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f Cargo.toml ] || { echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          version=$(grep -m1 -E '^version = "' Cargo.toml | cut -d'"' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Tout ce qui précède la 1.0.0 est une alpha.
+          if [[ "$version" == 0.* ]]; then echo "alpha=true" >> "$GITHUB_OUTPUT"; else echo "alpha=false" >> "$GITHUB_OUTPUT"; fi
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée : rien à faire."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 0.0.9 est suivi de 0.1.0, 0.9.9 de 1.0.0 : jamais deux chiffres.
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]\.[0-9]$ ]]; then
+            echo "::error::Numéro de version inattendu : $version (après 0.0.9 vient 0.1.0)."; exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md n'a pas de section [$version] : impossible de publier."; exit 1
+          fi
+          echo "Publication de la version $version."
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publier:
+    name: Publication
+    needs: [version, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ALPHA: ${{ needs.version.outputs.alpha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - name: Sommes de contrôle
+        working-directory: dist
+        run: sha256sum RendLargent-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Notes de version
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "---"
+            echo "**Installer** : télécharge \`RendLargent-$VERSION-windows-setup.exe\` et lance-le. Windows peut afficher un avertissement, car l'installeur n'est pas signé : « Informations complémentaires », puis « Exécuter quand même »."
+          } >> notes.md
+          cat notes.md
+      - name: Release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="$VERSION"
+          flags=(--latest)
+          if [ "$ALPHA" = "true" ]; then flags=(--prerelease); name="Alpha $VERSION"; fi
+          # Titre : « RendLargent Alpha 0.0.1 — Nom » si le CHANGELOG donne un nom après « · ».
+          heading=$(grep -m1 "^## \[$VERSION\]" CHANGELOG.md)
+          title="RendLargent $name"
+          if [[ "$heading" == *"·"* ]]; then title="$title — ${heading##*· }"; fi
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "$title" --notes-file notes.md "${flags[@]}"

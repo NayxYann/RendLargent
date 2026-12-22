@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RendLargent",
+  "identifier": "io.github.nayxyann.rendlargent",
+  "build": { "frontendDist": "../../ui/dist" },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RendLargent",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 940,
+        "minHeight": 620,
+        "center": true,
+        "backgroundColor": "#39378a",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --lang=fr"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "capabilities": ["principale"]
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

@@ -1,0 +1,145 @@
+import { api, ApiError, native, inApp } from './api'
+import type { Boot, Category, CategoryKind, Goal, HistoryRow, Kind, MonthView, Op, UpdateState } from './types'
+
+export type Page = 'couple' | 'perso' | 'ensemble' | 'epargne' | 'recherche' | 'reglages'
+
+export interface Action {
+  label: string
+  run?: () => unknown
+  look?: 'main' | 'danger' | 'plain'
+}
+export type ModalState =
+  | { type: 'op'; op?: Op; kind: Kind; month: string; person: number }
+  | { type: 'transfer' }
+  | { type: 'goal'; goal?: Goal }
+  | { type: 'saving'; goal: Goal; withdraw: boolean }
+  | { type: 'confirm'; title: string; text: string; actions: Action[] }
+
+interface Toast { id: number; text: string; bad: boolean; undo?: () => unknown }
+
+export const app = $state({
+  boot: null as Boot | null,
+  month: '',
+  view: null as MonthView | null,
+  history: [] as HistoryRow[],
+  goals: [] as Goal[],
+  page: 'couple' as Page,
+  /** Sous-page des budgets : opérations du mois ou graphiques. */
+  charts: false,
+  /** Personne affichée dans le budget personnel. */
+  who: 1,
+  modal: null as ModalState | null,
+  toasts: [] as Toast[],
+  update: { status: 'inconnu', version: '', notes: '', progress: 0, message: '' } as UpdateState,
+  fatal: '',
+})
+
+let ticket = 0
+
+/** Recharge tout ce qui est affiché : les calculs viennent toujours du moteur. */
+export async function reload() {
+  const mine = ++ticket
+  const boot = await api<Boot>('boot')
+  if (boot.broken) {
+    if (mine === ticket) app.boot = boot
+    return
+  }
+  const month = app.month || boot.currentMonth
+  const [view, history, goals] = await Promise.all([
+    api<MonthView>('month', { month }),
+    api<HistoryRow[]>('history'),
+    api<Goal[]>('goals'),
+  ])
+  if (mine !== ticket) return
+  if (!app.boot) app.who = boot.settings.me
+  if (!boot.settings.partner) app.who = boot.settings.me
+  Object.assign(app, { boot, month, view, history, goals })
+}
+
+export async function go(month: string) {
+  app.month = month
+  await guard(reload)
+}
+
+let toastId = 0
+export function toast(text: string, opts: { bad?: boolean; undo?: () => unknown } = {}) {
+  const id = ++toastId
+  app.toasts = [...app.toasts.slice(-2), { id, text, bad: !!opts.bad, undo: opts.undo }]
+  setTimeout(() => dismiss(id), opts.undo || opts.bad ? 9000 : 4000)
+}
+export function dismiss(id: number) {
+  app.toasts = app.toasts.filter((t) => t.id !== id)
+}
+
+/** Exécute une action ; une erreur devient un message à l'écran. */
+export async function guard<T>(f: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await f()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), { bad: true })
+  }
+}
+
+/** Écrit, puis recharge. Lève `ApiError` si la saisie est refusée. */
+export async function write<T = void>(cmd: string, args: unknown = {}): Promise<T> {
+  const r = await api<T>(cmd, args)
+  await reload()
+  return r
+}
+export const act = (cmd: string, args: unknown = {}, done = '') =>
+  guard(async () => {
+    await write(cmd, args)
+    if (done) toast(done)
+  })
+
+export const fieldsOf = (e: unknown): Record<string, string> => {
+  if (e instanceof ApiError && Object.keys(e.fields).length) return e.fields
+  return { _: e instanceof Error ? e.message : String(e) }
+}
+
+export const name = (p: number) => app.boot?.settings.names[p - 1] ?? ''
+export const isMe = (p: number) => app.boot?.settings.me === p
+export const category = (id: number): Category | undefined => app.boot?.categories.find((c) => c.id === id)
+export const categoriesOf = (kind: CategoryKind, keep = 0) =>
+  (app.boot?.categories ?? []).filter((c) => c.kind === kind && (!c.archived || c.id === keep))
+export const familyOf = (k: Kind): CategoryKind => (k === 'revenu_perso' ? 'revenu' : k)
+
+export function ask(title: string, text: string, actions: Action[]) {
+  app.modal = { type: 'confirm', title, text, actions }
+}
+
+export function removeOp(op: Op) {
+  const run = (mode: 'seul' | 'suite') =>
+    guard(async () => {
+      await write('op_delete', { id: op.id, mode })
+      toast(`« ${op.name} » supprimé.`, { undo: () => act('op_restore', { id: op.id, mode }) })
+    })
+  if (!op.recurring) return void run('seul')
+  ask(`Supprimer « ${op.name} » ?`, 'Cette opération revient chaque mois. Les autres mois déjà enregistrés ne changent pas.', [
+    { label: 'Seulement ce mois-ci', look: 'main', run: () => run('seul') },
+    { label: 'Ce mois-ci et les suivants', look: 'danger', run: () => run('suite') },
+  ])
+}
+
+export async function saveSettings(patch: Partial<Boot['settings']>) {
+  if (!app.boot) return
+  await write('settings', { ...$state.snapshot(app.boot.settings), ...patch })
+}
+
+export async function checkUpdate() {
+  if (!inApp) return
+  app.update = { ...app.update, status: 'recherche', message: '' }
+  try {
+    app.update = await native<UpdateState>('update_check')
+  } catch (e) {
+    app.update = { ...app.update, status: 'erreur', message: e instanceof Error ? e.message : String(e) }
+  }
+}
+export async function installUpdate() {
+  app.update = { ...app.update, status: 'telechargement', progress: 0 }
+  try {
+    await native('update_install')
+  } catch (e) {
+    app.update = { ...app.update, status: 'erreur', message: e instanceof Error ? e.message : String(e) }
+  }
+}

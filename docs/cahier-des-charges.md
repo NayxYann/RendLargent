@@ -1,0 +1,95 @@
+# Cahier des charges
+
+Application de bureau Windows, en français, locale, pour gérer les finances d'un
+couple en séparant les dépenses communes des dépenses personnelles. Priorité :
+des calculs fiables. Ensuite : une utilisation simple au quotidien.
+
+## Budget couple
+
+- Revenus de chaque personne (salaire, APL, prime d'activité, autres), différents
+  chaque mois.
+- Dépenses communes : nom, montant, catégorie, date, **personne qui a payé**,
+  récurrente ou ponctuelle. Catégories libres.
+- **Répartition proportionnelle** aux revenus retenus. Chaque catégorie de
+  revenus peut être retenue ou non.
+- Affichage de la part de chacun, de ce que chacun a payé, du solde, et de la
+  personne qui doit virer, avec le montant.
+
+Référence : revenus 2 000 € et 1 500 €, dépenses 1 400 € → 57,14 % / 42,86 %, soit
+800 € / 600 €. Payé 1 360 € et 40 € → la personne 2 doit 560 €.
+
+## Budget personnel
+
+- Revenus et dépenses de la personne qui utilise l'application ; celles du
+  conjoint en option, jamais mélangées.
+- **Reste disponible = revenus personnels − participation aux dépenses communes −
+  dépenses personnelles.** Référence : 2 000 − 800 − 200 = 1 000 €.
+
+## Mois, historique, statistiques
+
+- Chaque opération appartient à son mois. Consultation, comparaison, correction,
+  clôture, réouverture.
+- Dépenses récurrentes reconduites sans doublon.
+- Graphiques : catégories, évolution, revenus face aux dépenses, répartition,
+  comparaison de deux mois.
+- Facultatif : vue d'ensemble, épargne et objectifs.
+
+## Données
+
+Sauvegarde, restauration, fonctionnement sans Internet, aucun envoi automatique.
+
+---
+
+# Décisions
+
+Choix faits là où le cahier des charges laissait la place.
+
+## Calculs
+
+- **Centimes entiers** partout. L'arrondi a lieu une seule fois, sur le total : la
+  part de la personne 1 est arrondie au centime le plus proche, la personne 2
+  prend le reste. La somme des parts est donc toujours le total exact.
+- **Aucun revenu retenu** : le prorata n'existe pas. Partage moitié-moitié,
+  signalé comme provisoire à l'écran.
+- **La participation est la part théorique**, quel que soit le compte débité :
+  c'est ce qui évite la double déduction. L'écran « Vérifier avec le compte
+  bancaire » montre que les deux raisonnements donnent le même résultat.
+- **Virements** : notés à part, ils réduisent le solde du mois et rien d'autre.
+  Leur date est libre, car on règle souvent un mois au début du suivant.
+- **Soldes d'un mois à l'autre** : ils ne s'additionnent pas en silence. Les autres
+  mois non réglés sont rappelés à côté.
+- **Revenus personnels** : les revenus du budget couple sont repris
+  automatiquement (désactivable ligne par ligne). Un revenu ajouté dans le budget
+  personnel n'entre jamais dans la répartition.
+- **Un revenu appartient à une personne.** APL versées aux deux : deux lignes.
+- **Épargne** : suivie à part. La formule du reste disponible ne change pas ;
+  « après épargne » est affiché en plus.
+
+## Mois et récurrences
+
+- Le mois en cours est créé à l'ouverture, avec les mois manqués depuis la
+  dernière utilisation (24 au plus). Un mois futur se commence d'un clic.
+- Une récurrence copie la **dernière** opération connue (montant corrigé compris)
+  et garde le jour voulu : le 31 redevient le 31 après février.
+- Un mois déjà créé n'est **jamais modifié en douce**. Une récurrence ajoutée après
+  coup dans un mois passé est proposée (« Ajouter » ou « Ignorer »).
+- Suppression d'une récurrente : ce mois-ci seulement, ou ce mois-ci et les
+  suivants. Les mois déjà enregistrés ne changent pas.
+- Le choix des revenus retenus appartient à chaque mois ; un nouveau mois reprend
+  celui du précédent.
+- Une catégorie qui a servi est masquée au lieu d'être supprimée.
+- Un mois clôturé refuse toute écriture, virements et épargne compris.
+
+## Données
+
+- Un fichier SQLite, non chiffré. Copie automatique au premier démarrage du jour,
+  refaite à la fermeture ; 14 conservées. Copie de sécurité avant restauration ou
+  remise à zéro ; 5 conservées.
+- Base illisible : elle est mise de côté, jamais effacée, et une copie est proposée.
+
+## Technique
+
+- Rust pour la logique et la sécurité, Tauri 2 (WebView2, présent dans Windows 11)
+  pour une interface soignée et un installeur léger.
+- Installation sans droits administrateur, mise à jour en un clic, désinstallation
+  « garder mes données » ou « tout supprimer ».

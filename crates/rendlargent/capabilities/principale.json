@@ -1,0 +1,6 @@
+{
+  "identifier": "principale",
+  "description": "Le strict nécessaire : l'interface écoute la progression des mises à jour. Tout le reste passe par les commandes de RendLargent.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
