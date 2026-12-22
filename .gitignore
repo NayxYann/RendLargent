@@ -1,0 +1,14 @@
+/target
+/dist
+node_modules
+/ui/dist
+/crates/rendlargent/gen
+*.swp
+.DS_Store
+# Jamais de données personnelles dans le dépôt
+*.rendlargent
+*.db
+*.db-journal
+*.csv
+/ui/test-results
+/ui/playwright-report
