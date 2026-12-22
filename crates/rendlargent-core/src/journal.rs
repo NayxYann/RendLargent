@@ -6,7 +6,7 @@
 //! la fin. Aucune ligne n'est jamais effacée : elle est marquée `deleted`, pour
 //! qu'une suppression puisse être annulée, et comprise par un autre ordinateur.
 
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
@@ -284,13 +284,13 @@ pub fn next_stamp(last: &str, device: &str) -> String {
 /// temps : l'heure à la milliseconde, puis 11 bits au hasard. Il tient dans un
 /// entier JavaScript et suit l'ordre de création.
 pub fn new_id() -> i64 {
-    static LAST: AtomicI64 = AtomicI64::new(0);
+    static LAST: Mutex<i64> = Mutex::new(0);
     const START: i64 = 1_735_689_600_000; // 1er janvier 2025
     let random = random_bytes::<2>();
     let id = ((millis() - START).max(1) << 11) | (i64::from(u16::from_le_bytes(random)) & 0x7ff);
-    let next = |last: i64| Some(id.max(last + 1));
-    LAST.fetch_update(Ordering::SeqCst, Ordering::SeqCst, next)
-        .map_or(id, |last| id.max(last + 1))
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    *last = id.max(*last + 1);
+    *last
 }
 
 /// Identifiant de l'opération reconduite d'une série dans un mois. Il se déduit
