@@ -1,0 +1,32 @@
+name: Bug
+description: Quelque chose ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version de RendLargent
+      description: Visible dans Réglages, « Mises à jour ».
+      placeholder: Alpha 0.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Système
+      options: [Windows 11, Windows 10]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Ce qui se passe
+      description: Ce que tu as fait, ce que tu attendais, ce qui s'est passé.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Journal (facultatif)
+      description: Réglages › Ouvrir le dossier, fichier rendlargent.log. Il ne contient aucun montant. N'envoyez jamais budget.db ni une sauvegarde.
+      render: text

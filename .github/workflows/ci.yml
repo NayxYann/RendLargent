@@ -1,0 +1,61 @@
+# Vérifications automatiques, à chaque pull request.
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  calculs:
+    name: Calculs et interface
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - name: Tests du cœur
+        run: cargo test -p rendlargent-core --locked
+      - name: Types de l'interface
+        working-directory: ui
+        run: npm ci && npm run check
+      - name: Moteur pour les parcours
+        run: cargo build -p rendlargent-core --example serveur --locked
+      - name: Parcours complets dans un navigateur
+        working-directory: ui
+        run: npm test
+
+  windows:
+    name: Windows
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: 0.0.0-ci
+
+  dependances:
+    name: Audit des dépendances
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories bans licenses sources
+      - name: Interface
+        working-directory: ui
+        run: npm audit --audit-level=high

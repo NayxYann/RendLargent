@@ -1,0 +1,46 @@
+# RendLargent — notes pour reprendre le travail
+
+Budget de couple et budget personnel pour Windows : Rust (calculs, SQLite) +
+Tauri 2, interface Svelte 5. Le propriétaire (NayxYann) écrit en français :
+réponses, textes de l'interface, messages de commit et documentation **en
+français**. L'interface vouvoie, la documentation tutoie.
+
+## À lire d'abord
+
+- `docs/cahier-des-charges.md` : **la référence**, avec les règles de calcul et les
+  décisions prises. Toute décision nouvelle y est reportée.
+- `docs/feuille-de-route.md` : ce qui est fait, ce qui vient ensuite.
+
+## Organisation
+
+- `crates/rendlargent-core` : tout ce qui touche à l'argent. `calc.rs` (fonctions
+  pures), `store.rs` (base, mois, récurrences), `backup.rs`, `api.rs` (porte
+  d'entrée unique), `update.rs`, `demo.rs` (budget fictif).
+- `crates/rendlargent` : la fenêtre (fichiers, mises à jour, désinstallation).
+- `ui/` : l'interface. **Elle ne calcule pas** le budget : elle affiche ce que le
+  moteur renvoie. Types dans `ui/src/lib/types.ts`, reflet de `model.rs`.
+- `packaging/windows/` : installeur Inno Setup et son essai réel (`essai.ps1`).
+
+## Règles de travail
+
+- Une branche + une PR par chantier ; fusion quand la CI est verte. Pas de push
+  direct sur `main`.
+- Avant de pousser : `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test --all`, puis dans `ui/` : `npm run check`, `npm run build`, `npm test`.
+- Les montants sont des centimes entiers (`i64`). Jamais de `f64` pour de l'argent.
+- Un calcul qui change = un scénario dans `tests/scenarios.rs`.
+- Base : une colonne ou une table en plus = nouvelle valeur de `SCHEMA`, une
+  migration dans `Store::init` et un test avec un fichier de l'ancienne version.
+  Ne jamais modifier `SCHEMA_V1` après publication.
+- Jamais de données réelles dans le dépôt, il est public : captures avec `--demo`.
+- Version : `0.0.1` … `0.0.9`, puis `0.1.0` … `0.9.9`, puis `1.0.0` (sortie
+  officielle). Les 0.x s'appellent « Alpha » et sortent en « pre-release ».
+- Publier : dans une PR « Alpha X.Y.Z : nom », renommer « Non publié » en
+  `## [X.Y.Z] — AAAA-MM-JJ · Nom` (et recréer « Non publié » vide), changer la
+  version dans `Cargo.toml` (et `Cargo.lock`). **La fusion dans `main` publie** :
+  `release.yml` construit, essaie l'installeur sur Windows, puis crée
+  l'étiquette et la Release.
+- `RendLargent-<version>-windows-setup.exe` et `SHA256SUMS.txt` sont lus par
+  `update.rs` : ne pas changer ces noms sans changer le code.
+- L'identifiant `io.github.nayxyann.rendlargent`, l'`AppId` de l'installeur et
+  le dossier `%APPDATA%\RendLargent` ne changent plus.

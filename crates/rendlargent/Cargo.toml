@@ -1,0 +1,25 @@
+[package]
+name = "rendlargent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "RendLargent"
+build = "build.rs"
+
+[dependencies]
+rendlargent-core.workspace = true
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+log = "0.4"
+open = "5"
+serde_json = "1"
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tempfile = "3"
+
+[build-dependencies]
+tauri-build = "2"
