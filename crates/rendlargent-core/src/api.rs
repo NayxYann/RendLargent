@@ -8,10 +8,11 @@ use jiff::{ZonedDateTime, civil::Date};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::journal::Change;
 use crate::model::*;
 use crate::month::Month;
 use crate::store::Store;
-use crate::{Error, Result, VERSION, backup, paths};
+use crate::{Error, Result, VERSION, backup, money, paths};
 
 /// Erreur telle que l'interface la reçoit.
 #[derive(Clone, Debug, Serialize)]
@@ -34,18 +35,37 @@ impl From<Error> for ApiError {
     }
 }
 
+/// Une action annulable.
+struct Action {
+    /// « ajout de « Loyer » » : complète « Annuler : … ».
+    label: String,
+    /// Mois concerné : l'interface s'y rend pour montrer l'effet.
+    month: Option<String>,
+    changes: Vec<Change>,
+}
+
+/// Actions annulables gardées, jusqu'à la fermeture de l'application.
+const MAX_UNDO: usize = 200;
+
 pub struct Engine {
     dir: PathBuf,
     /// `Err` : la base est illisible, l'interface propose une récupération.
     store: std::result::Result<Store, String>,
     /// Date imposée (essais et démonstration).
     today: Option<Date>,
+    undo: Vec<Action>,
+    redo: Vec<Action>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MonthArg {
     month: String,
+}
+
+#[derive(Deserialize)]
+struct PeopleArg {
+    people: [PersonInput; 2],
 }
 
 #[derive(Deserialize)]
@@ -93,6 +113,8 @@ impl Engine {
             dir: dir.to_path_buf(),
             store: Store::open(&paths::database(dir)).map_err(|e| e.to_string()),
             today,
+            undo: Vec::new(),
+            redo: Vec::new(),
         };
         if let Err(m) = &e.store {
             log::error!("base illisible : {m}");
@@ -115,7 +137,7 @@ impl Engine {
     fn today_month(&mut self) {
         let m = Month::of(self.today());
         if let Ok(s) = &mut self.store
-            && let Err(e) = s.create_month(m)
+            && let Err(e) = s.record(true, |s| s.create_month(m))
         {
             log::error!("mois {m} non créé : {e}");
         }
@@ -152,9 +174,16 @@ impl Engine {
         if self.store.is_err() {
             self.set_aside()?;
         }
+        self.forget_actions();
         backup::restore(self.store()?, source, &backups, &stamp)?;
         self.today_month();
         Ok(())
+    }
+
+    /// Le contenu vient d'être remplacé : plus rien à annuler.
+    fn forget_actions(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
     }
 
     /// Base illisible : on la renomme et on repart d'une base neuve.
@@ -180,6 +209,7 @@ impl Engine {
             self.store = Err("remise à zéro".into());
             std::fs::remove_file(paths::database(&self.dir))?;
         }
+        self.forget_actions();
         self.set_aside()?;
         self.today_month();
         Ok(())
@@ -196,6 +226,9 @@ impl Engine {
         match &self.store {
             Ok(s) => {
                 v["settings"] = out(s.settings()?)?;
+                v["people"] = out(s.people()?)?;
+                v["undo"] = json!(self.undo.last().map(|a| &a.label));
+                v["redo"] = json!(self.redo.last().map(|a| &a.label));
                 v["months"] = out(s.months()?)?;
                 v["categories"] = out(s.categories()?)?;
             }
@@ -228,54 +261,152 @@ impl Engine {
             }
             _ => {}
         }
+        if cmd == "undo" || cmd == "redo" {
+            return self.replay(cmd == "redo");
+        }
         let s = self.store()?;
         match cmd {
-            "settings" => out(s.set_settings(args(a)?)?),
-
-            "month" => out(s.month_view(args::<MonthArg>(a)?.month.parse()?)?),
-            "month_create" => out(s.create_month(args::<MonthArg>(a)?.month.parse()?)?),
-            "month_close" => out(s.set_closed(args::<MonthArg>(a)?.month.parse()?, true)?),
-            "month_reopen" => out(s.set_closed(args::<MonthArg>(a)?.month.parse()?, false)?),
-            "missing_add" => {
-                let x: SeriesArg = args(a)?;
-                out(s.add_missing(x.month.parse()?, &x.series)?)
+            "settings" => return out(s.set_settings(args(a)?)?),
+            "people" => {
+                let x: PeopleArg = args(a)?;
+                return out(s.record(false, |s| s.set_people(x.people))?.0);
             }
-            "missing_skip" => {
-                let x: SeriesArg = args(a)?;
-                out(s.skip_missing(x.month.parse()?, &x.series)?)
-            }
-            "counted" => {
-                let x: CountedArg = args(a)?;
-                out(s.set_counted(x.month.parse()?, x.category_id, x.counted)?)
-            }
-
-            "op_save" => out(s.save_op(args(a)?)?),
-            "op_delete" => {
-                let x: DeleteArg = args(a)?;
-                out(s.delete_op(x.id, x.mode)?)
-            }
-            "op_restore" => {
-                let x: DeleteArg = args(a)?;
-                out(s.restore_op(x.id, x.mode)?)
-            }
-
-            "transfer_add" => out(s.add_transfer(args(a)?)?),
-            "transfer_delete" => out(s.delete_transfer(args::<IdArg>(a)?.id)?),
-
-            "category_save" => out(s.save_category(args(a)?)?),
-            "category_delete" => out(s.delete_category(args::<IdArg>(a)?.id)?),
-
-            "goals" => out(s.goals()?),
-            "goal_save" => out(s.save_goal(args(a)?)?),
-            "goal_delete" => out(s.delete_goal(args::<IdArg>(a)?.id)?),
-            "goal_unarchive" => out(s.unarchive_goal(args::<IdArg>(a)?.id)?),
-            "saving_add" => out(s.add_saving(args(a)?)?),
-            "saving_delete" => out(s.delete_saving(args::<IdArg>(a)?.id)?),
-
-            "history" => out(s.history()?),
-            "search" => out(s.search(&args(a)?)?),
-
-            _ => Err(Error::refused(format!("Commande inconnue : {cmd}"))),
+            "month" => return out(s.month_view(args::<MonthArg>(a)?.month.parse()?)?),
+            "goals" => return out(s.goals()?),
+            "history" => return out(s.history()?),
+            "search" => return out(s.search(&args(a)?)?),
+            _ => {}
         }
+        // Tout le reste modifie le budget : enregistré d'un bloc, et annulable.
+        let auto = cmd == "month_create" || cmd == "missing_add";
+        let ((value, label, month), changes) = s.record(auto, |s| act(s, cmd, a))?;
+        if !changes.is_empty() {
+            self.redo.clear();
+            self.undo.push(Action {
+                label,
+                month,
+                changes,
+            });
+            if self.undo.len() > MAX_UNDO {
+                self.undo.remove(0);
+            }
+        }
+        Ok(value)
     }
+
+    fn replay(&mut self, redo: bool) -> Result<Value> {
+        let from = if redo { &mut self.redo } else { &mut self.undo };
+        let Some(action) = from.pop() else {
+            return Ok(Value::Null);
+        };
+        // Refusée, l'action est oubliée : la suivante redevient possible.
+        self.store()?.replay(&action.changes, redo)?;
+        let answer = json!({ "label": action.label, "month": action.month });
+        if redo {
+            self.undo.push(action);
+        } else {
+            self.redo.push(action);
+        }
+        Ok(answer)
+    }
+}
+
+/// Une action sur le budget : réponse, description, mois concerné.
+fn act(s: &mut Store, cmd: &str, a: Value) -> Result<(Value, String, Option<String>)> {
+    let label = |m: &str| -> Result<String> { Ok(m.parse::<Month>()?.label()) };
+    Ok(match cmd {
+        "month_create" => {
+            let m = args::<MonthArg>(a)?.month;
+            s.create_month(m.parse()?)?;
+            (Value::Null, format!("création de {}", label(&m)?), Some(m))
+        }
+        "month_close" | "month_reopen" => {
+            let m = args::<MonthArg>(a)?.month;
+            let close = cmd == "month_close";
+            s.set_closed(m.parse()?, close)?;
+            let what = if close { "clôture" } else { "réouverture" };
+            (Value::Null, format!("{what} de {}", label(&m)?), Some(m))
+        }
+        "missing_add" => {
+            let x: SeriesArg = args(a)?;
+            s.add_missing(x.month.parse()?, &x.series)?;
+            let text = "ajout des opérations récurrentes".into();
+            (Value::Null, text, Some(x.month))
+        }
+        "missing_skip" => {
+            let x: SeriesArg = args(a)?;
+            s.skip_missing(x.month.parse()?, &x.series)?;
+            let text = "opérations récurrentes ignorées".into();
+            (Value::Null, text, Some(x.month))
+        }
+        "counted" => {
+            let x: CountedArg = args(a)?;
+            s.set_counted(x.month.parse()?, x.category_id, x.counted)?;
+            let text = "revenus pris en compte".into();
+            (Value::Null, text, Some(x.month))
+        }
+        "op_save" => {
+            let x: OpInput = args(a)?;
+            let what = if x.id.is_some() {
+                "modification"
+            } else {
+                "ajout"
+            };
+            let o = s.save_op(x)?;
+            let text = format!("{what} de « {} »", o.name);
+            (out(&o)?, text, Some(o.month))
+        }
+        "op_delete" => {
+            let x: DeleteArg = args(a)?;
+            let o = s.op(x.id)?;
+            s.delete_op(x.id, x.mode)?;
+            let text = format!("suppression de « {} »", o.name);
+            (Value::Null, text, Some(o.month))
+        }
+        "transfer_add" => {
+            let t = s.add_transfer(args(a)?)?;
+            let text = format!("virement de {} €", money::plain(t.amount));
+            (out(&t)?, text, Some(t.month))
+        }
+        "transfer_delete" => {
+            let id = args::<IdArg>(a)?.id;
+            let month = s.transfers(None)?.into_iter().find(|t| t.id == id);
+            s.delete_transfer(id)?;
+            let text = "suppression d'un virement".into();
+            (Value::Null, text, month.map(|t| t.month))
+        }
+        "category_save" => {
+            let c = s.save_category(args(a)?)?;
+            (out(&c)?, format!("catégorie « {} »", c.name), None)
+        }
+        "category_delete" => {
+            let kept = s.delete_category(args::<IdArg>(a)?.id)?;
+            (out(kept)?, "suppression d'une catégorie".into(), None)
+        }
+        "goal_save" => {
+            let g = s.save_goal(args(a)?)?;
+            (out(&g)?, format!("objectif « {} »", g.name), None)
+        }
+        "goal_delete" => {
+            let kept = s.delete_goal(args::<IdArg>(a)?.id)?;
+            (out(kept)?, "retrait d'un objectif".into(), None)
+        }
+        "goal_unarchive" => {
+            s.unarchive_goal(args::<IdArg>(a)?.id)?;
+            (Value::Null, "reprise d'un objectif".into(), None)
+        }
+        "saving_add" => {
+            let x = s.add_saving(args(a)?)?;
+            let text = format!("épargne de {} €", money::plain(x.amount.abs()));
+            (out(&x)?, text, Some(x.month))
+        }
+        "saving_delete" => {
+            let id = args::<IdArg>(a)?.id;
+            let month = s.savings(None)?.into_iter().find(|x| x.id == id);
+            s.delete_saving(id)?;
+            let text = "suppression d'une épargne".into();
+            (Value::Null, text, month.map(|x| x.month))
+        }
+        _ => return Err(Error::refused(format!("Commande inconnue : {cmd}"))),
+    })
 }

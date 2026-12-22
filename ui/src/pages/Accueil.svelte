@@ -4,12 +4,14 @@
   import { euros, monthName } from '../lib/format'
   import { app, fieldsOf, guard, reload, saveSettings, toast } from '../lib/state.svelte'
   import type { CategoryKind, Kind, Op } from '../lib/types'
+  import { colorOf } from '../lib/people'
+  import ColorPick from '../parts/ColorPick.svelte'
   import Field from '../parts/Field.svelte'
   import Segmented from '../parts/Segmented.svelte'
   import Toggle from '../parts/Toggle.svelte'
 
   let step = $state(0)
-  let names = $state(['', ''])
+  let people = $state([{ name: '', color: 'bleu' }, { name: '', color: 'orange' }])
   let me = $state(1)
   let autoUpdate = $state(true)
   let errors = $state<Record<string, string>>({})
@@ -23,12 +25,13 @@
     { kind: 'revenu', cat: "Prime d'activité", amount: '', person: 1 },
   ])
   let common = $state<Line[]>(['Loyer', 'Électricité', 'Gaz', 'Eau', 'Internet', 'Assurances', 'Abonnements communs'].map((cat) => ({ kind: 'commune' as Kind, cat, amount: '', person: 1 })))
-  const who = $derived([1, 2].map((p) => ({ value: p, label: names[p - 1].trim() || `Personne ${p}`, color: `var(--p${p})` })))
+  const who = $derived([1, 2].map((p) => ({ value: p, label: people[p - 1].name.trim() || `Personne ${p}`, color: colorOf(people[p - 1].color).clair.main })))
   const month = $derived(app.boot!.currentMonth)
 
   async function first() {
     try {
-      await saveSettings({ names: [names[0], names[1]], me, autoUpdate })
+      await api('people', { people: $state.snapshot(people) })
+      await saveSettings({ me, autoUpdate })
       app.who = me
       errors = {}
       step = 1
@@ -83,10 +86,11 @@
         <h1>Qui partage ce budget ?</h1>
         <div class="two">
           <!-- svelte-ignore a11y_autofocus -->
-          <Field label="Votre prénom, ou celui de la personne 1" error={errors.name1}><input class="input" autofocus maxlength="30" bind:value={names[0]} /></Field>
-          <Field label="Prénom de la personne 2" error={errors.name2}><input class="input" maxlength="30" bind:value={names[1]} /></Field>
+          <Field label="Prénom de la personne 1" error={errors.name1}><input class="input" autofocus maxlength="30" bind:value={people[0].name} /></Field>
+          <Field label="Prénom de la personne 2" error={errors.name2}><input class="input" maxlength="30" bind:value={people[1].name} /></Field>
+          {#each people as p, i (i)}<ColorPick label="Couleur de la personne {i + 1}" value={p.color} taken={people[1 - i].color} onchange={(c) => (p.color = c)} />{/each}
         </div>
-        <div class="field"><b class="small">Le budget personnel sera celui de</b><Segmented label="Le budget personnel sera celui de" value={me} options={who} onchange={(p) => (me = p)} /></div>
+        <div class="field"><b class="small">Qui utilise cet ordinateur ?</b><Segmented label="Qui utilise cet ordinateur ?" value={me} options={who} onchange={(p) => (me = p)} /></div>
         <Toggle checked={autoUpdate} onchange={(x) => (autoUpdate = x)} label="Vérifier les mises à jour au démarrage" hint="Lit la liste des versions sur GitHub. Vos données, elles, ne quittent jamais cet ordinateur." />
         <div class="row end">{#if inApp}<button type="button" class="link small grow left" onclick={restore}>J'ai déjà une sauvegarde</button>{/if}<button class="btn main">Continuer</button></div>
       </form>

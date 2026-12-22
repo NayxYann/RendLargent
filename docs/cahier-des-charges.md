@@ -20,8 +20,8 @@ Référence : revenus 2 000 € et 1 500 €, dépenses 1 400 € → 57,14 % / 
 
 ## Budget personnel
 
-- Revenus et dépenses de la personne qui utilise l'application ; celles du
-  conjoint en option, jamais mélangées.
+- Un espace par personne, au choix, à sa couleur et à son nom. Jamais mélangés.
+  Celui du conjoint n'a pas besoin d'être rempli.
 - **Reste disponible = revenus personnels − participation aux dépenses communes −
   dépenses personnelles.** Référence : 2 000 − 800 − 200 = 1 000 €.
 
@@ -86,6 +86,19 @@ Choix faits là où le cahier des charges laissait la place.
   refaite à la fermeture ; 14 conservées. Copie de sécurité avant restauration ou
   remise à zéro ; 5 conservées.
 - Base illisible : elle est mise de côté, jamais effacée, et une copie est proposée.
+
+## Annuler et rétablir
+
+- Toutes les actions sur le budget, 200 au plus, jusqu'à la fermeture. Les réglages
+  et les profils n'en font pas partie.
+- L'application se rend au mois concerné. Une ligne modifiée entre-temps n'est
+  jamais écrasée : l'annulation est refusée avec une explication.
+- Rien n'est effacé de la base : une ligne supprimée est marquée `deleted`.
+
+## Couleurs des personnes
+
+- Douze teintes préparées (claire, sombre, bandeau) plutôt qu'une couleur libre :
+  le texte reste lisible partout. Deux personnes ne peuvent pas avoir la même.
 
 ## Technique
 

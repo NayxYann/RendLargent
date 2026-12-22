@@ -359,18 +359,161 @@ fn supprimer_une_recurrente() {
 }
 
 #[test]
-fn annuler_une_suppression() {
+fn annuler_et_retablir_chaque_action() {
     let (mut a, m) = App::example("2026-12-22");
-    let before = a.month(&m);
-    for mode in ["seul", "suite"] {
-        let id = before["ops"][2]["id"].clone();
-        a.run("op_delete", json!({ "id": id, "mode": mode }));
-        assert_eq!(a.month(&m)["ops"].as_array().unwrap().len(), 4);
-        a.run("op_restore", json!({ "id": id, "mode": mode }));
-        assert_eq!(a.month(&m)["ops"], before["ops"]);
+    let apl = a.cat("revenu", "APL");
+    let gaz = a.cat("commune", "Gaz");
+    let ids = a.month(&m)["ops"].clone();
+    let goal = a.run("goal_save", json!({ "name": "Voyage", "owner": 0 }));
+    let actions = [
+        (
+            "op_save",
+            json!({ "month": m, "kind": "commune", "categoryId": gaz, "amount": "50", "date": "2026-12-03", "person": 2, "recurring": true }),
+        ),
+        (
+            "op_save",
+            json!({ "id": ids[0]["id"], "amount": "2100", "recurring": false }),
+        ),
+        ("op_delete", json!({ "id": ids[2]["id"], "mode": "seul" })),
+        ("op_delete", json!({ "id": ids[3]["id"], "mode": "suite" })),
+        (
+            "counted",
+            json!({ "month": m, "categoryId": apl, "counted": false }),
+        ),
+        (
+            "transfer_add",
+            json!({ "month": m, "from": 2, "amount": "10", "date": "2026-12-20" }),
+        ),
+        (
+            "saving_add",
+            json!({ "goalId": goal["id"], "month": m, "person": 1, "amount": "25", "date": "2026-12-02" }),
+        ),
+        ("goal_delete", json!({ "id": goal["id"] })),
+        ("goal_unarchive", json!({ "id": goal["id"] })),
+        (
+            "category_save",
+            json!({ "kind": "commune", "name": "Jardin" }),
+        ),
+        ("category_delete", json!({ "id": gaz })),
+        ("month_create", json!({ "month": "2027-01" })),
+        ("month_close", json!({ "month": m })),
+        ("month_reopen", json!({ "month": m })),
+    ];
+    fn state(a: &mut App) -> Value {
+        let b = a.run("boot", json!({}));
+        json!([
+            a.month("2026-12"),
+            a.month("2027-01"),
+            a.run("goals", json!({})),
+            b["categories"],
+            b["months"],
+            a.run("history", json!({}))
+        ])
     }
+    // On joue tout, en notant l'état à chaque étape…
+    let mut states = vec![state(&mut a)];
+    for (cmd, x) in &actions {
+        a.run(cmd, x.clone());
+        states.push(state(&mut a));
+        assert_ne!(
+            states[states.len() - 1],
+            states[states.len() - 2],
+            "{cmd} ne change rien"
+        );
+    }
+    // … puis on revient en arrière et en avant, deux fois, sans aucun écart.
+    for _ in 0..2 {
+        for i in (0..actions.len()).rev() {
+            a.run("undo", json!({}));
+            assert_eq!(state(&mut a), states[i], "annuler {}", actions[i].0);
+        }
+        for i in 0..actions.len() {
+            a.run("redo", json!({}));
+            assert_eq!(state(&mut a), states[i + 1], "rétablir {}", actions[i].0);
+        }
+    }
+    assert_eq!(a.run("redo", json!({})), Value::Null, "rien à rétablir");
+}
+
+#[test]
+fn une_nouvelle_action_efface_ce_qui_etait_a_retablir() {
+    let (mut a, m) = App::example("2026-12-22");
+    assert_eq!(a.run("boot", json!({}))["undo"], "ajout de « Danse »");
+    a.run("undo", json!({}));
+    assert_eq!(a.run("boot", json!({}))["redo"], "ajout de « Danse »");
+    a.op(&m, "commune", "Eau", 1, "20", false);
+    let b = a.run("boot", json!({}));
+    assert_eq!(
+        (&b["undo"], &b["redo"]),
+        (&json!("ajout de « Eau »"), &Value::Null)
+    );
+    // Une saisie refusée ne laisse aucune trace.
+    a.fails(
+        "op_save",
+        json!({ "month": m, "kind": "commune", "amount": "x", "date": "", "person": 1 }),
+    );
+    assert_eq!(a.run("boot", json!({}))["undo"], "ajout de « Eau »");
+}
+
+#[test]
+fn donnees_de_la_version_0_0_1() {
+    // Vraie base écrite par l'Alpha 0.0.1 (budget fictif).
+    let old = include_bytes!("fixtures/budget-v1.sqlite");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("budget.db"), old).unwrap();
+    let mut a = App {
+        e: Engine::open(dir.path(), Some("2026-12-22".parse().unwrap())),
+        dir,
+    };
+    let b = a.run("boot", json!({}));
+    assert_eq!(
+        b["people"],
+        json!([{ "id": 1, "name": "Alex", "color": "bleu" }, { "id": 2, "name": "Camille", "color": "orange" }])
+    );
+    assert_eq!(b["settings"]["ready"], true);
+    let v = a.month("2026-12");
+    assert_eq!(v["couple"]["total"], 126053);
+    assert_eq!(v["couple"]["remaining"], 28501);
+    assert_eq!(v["personal"][0]["rest"], 124498);
+    assert_eq!(
+        a.run("search", json!({ "text": "" }))
+            .as_array()
+            .unwrap()
+            .len(),
+        153
+    );
+    // Ces données restent modifiables, annulables et reconductibles.
     a.run("month_create", json!({ "month": "2027-01" }));
-    assert_eq!(a.month("2027-01")["ops"].as_array().unwrap().len(), 5);
+    assert_eq!(a.month("2027-01")["ops"].as_array().unwrap().len(), 17);
+    a.run("undo", json!({}));
+    assert_eq!(a.month("2027-01")["exists"], false);
+    // Une sauvegarde de la 0.0.1 se restaure aussi.
+    let p = a.dir.path().join("ancienne.rendlargent");
+    std::fs::write(&p, old).unwrap();
+    a.e.restore(&p).unwrap();
+    assert_eq!(a.month("2026-12"), v);
+    a.run("undo", json!({}));
+}
+
+#[test]
+fn prenoms_et_couleurs() {
+    let mut a = App::at("2026-12-22");
+    let set = |n1: &str, c1: &str, n2: &str, c2: &str| json!({ "people": [{ "name": n1, "color": c1 }, { "name": n2, "color": c2 }] });
+    let p = a.run("people", set(" Alex ", "violet", "Sacha", "vert"));
+    assert_eq!(p[0], json!({ "id": 1, "name": "Alex", "color": "violet" }));
+    for (x, field) in [
+        (set("Alex", "violet", "alex", "vert"), "name2"),
+        (set("Alex", "violet", "Sacha", "violet"), "color2"),
+        (set("", "violet", "Sacha", "vert"), "name1"),
+        (set("Alex", "fluo", "Sacha", "vert"), "color1"),
+    ] {
+        assert!(a.fails("people", x).fields[field].is_string(), "{field}");
+    }
+    assert_eq!(
+        a.run("undo", json!({})),
+        Value::Null,
+        "les profils ne s'annulent pas"
+    );
 }
 
 #[test]

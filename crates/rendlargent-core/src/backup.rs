@@ -8,7 +8,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
 use crate::model::Kind;
-use crate::store::{Store, configure, verify};
+use crate::store::{Store, configure, migrate, verify};
 use crate::{Error, Result, money};
 
 pub const EXTENSION: &str = "rendlargent";
@@ -81,7 +81,9 @@ pub fn restore(store: &mut Store, source: &Path, backups: &Path, stamp: &str) ->
         b.run_to_completion(1000, Duration::from_millis(5), None)?;
     }
     configure(&store.conn)?;
-    verify(&store.conn)
+    verify(&store.conn)?;
+    migrate(&mut store.conn)?;
+    store.ready()
 }
 
 pub fn safety_copy(store: &Store, backups: &Path, stamp: &str) -> Result<()> {
@@ -147,8 +149,14 @@ pub fn local(backups: &Path, name: &str) -> Result<PathBuf> {
 /// Toutes les opérations dans un fichier lisible par Excel (français) :
 /// point-virgule, virgule décimale, UTF-8 avec marque d'ordre.
 pub fn export_csv(store: &Store, target: &Path) -> Result<()> {
-    let s = store.settings()?;
-    let who = |p: u8| s.names[usize::from(p.clamp(1, 2)) - 1].clone();
+    let people = store.people()?;
+    let who = |p: u8| {
+        people
+            .iter()
+            .find(|x| x.id == p)
+            .map(|x| x.name.clone())
+            .unwrap_or_default()
+    };
     let cats: std::collections::HashMap<i64, String> = store
         .categories()?
         .into_iter()

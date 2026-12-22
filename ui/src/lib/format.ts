@@ -32,6 +32,9 @@ export const lastDay = (m: string) => `${m}-${new Date(+m.slice(0, 4), +m.slice(
 export const day = (d: string) => `${+d.slice(8)} ${SHORT[+d.slice(5, 7) - 1]}`
 export const longDate = (d: string) => `${+d.slice(8) === 1 ? '1er' : +d.slice(8)} ${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`
 
+/** « d'Alex », « de Camille » */
+export const of = (name: string) => (/^[aeiouyhàâäéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`)
+
 export const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 export const sum = (l: number[]) => l.reduce((a, b) => a + b, 0)
 export const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`

@@ -79,12 +79,8 @@ impl CategoryKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Prénoms des personnes 1 et 2.
-    pub names: [String; 2],
     /// Qui utilise l'application (1 ou 2).
     pub me: u8,
-    /// Suivre aussi les finances personnelles du conjoint.
-    pub partner: bool,
     pub overview: bool,
     pub savings: bool,
     /// « systeme », « clair » ou « sombre ».
@@ -98,9 +94,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            names: ["Personne 1".into(), "Personne 2".into()],
             me: 1,
-            partner: false,
             overview: true,
             savings: true,
             theme: "systeme".into(),
@@ -108,6 +102,22 @@ impl Default for Settings {
             ready: false,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: u8,
+    pub name: String,
+    /// Une des couleurs de `store::PEOPLE_COLORS`.
+    pub color: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PersonInput {
+    pub name: String,
+    pub color: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -269,6 +279,8 @@ pub struct Goal {
     pub saved: i64,
     pub by_person: [i64; 2],
     pub archived: bool,
+    /// Au moins une somme y a été mise ou reprise.
+    pub used: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

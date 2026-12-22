@@ -1,19 +1,18 @@
 <script lang="ts">
-  import { cap, euros, monthName } from '../lib/format'
+  import { cap, euros, monthName, of } from '../lib/format'
   import { app, go, name } from '../lib/state.svelte'
   import type { HistoryRow } from '../lib/types'
   import TimeChart from '../charts/TimeChart.svelte'
   import Band from '../parts/Band.svelte'
   import Icon from '../parts/Icon.svelte'
+  import Segmented from '../parts/Segmented.svelte'
   import NotStarted from '../parts/NotStarted.svelte'
 
   const s = $derived(app.boot!.settings)
-  const me = $derived(s.me - 1)
-  const both = $derived(s.partner)
-  /** Le foyer si les deux budgets personnels sont suivis, sinon la personne qui utilise l'application. */
+  const both = $derived(app.scope === 0)
   function global(r: Pick<HistoryRow, 'couple' | 'personal'>) {
     const [a, b] = r.personal
-    const p = r.personal[me]
+    const p = r.personal[app.scope - 1]
     return both
       ? { income: a.income + b.income, common: r.couple.total, own: a.expenses + b.expenses, rest: a.rest + b.rest, saved: a.saved + b.saved }
       : { income: p.income, common: p.share, own: p.expenses, rest: p.rest, saved: p.saved }
@@ -36,9 +35,12 @@
 </script>
 
 <Band>
+  {#snippet actions()}
+    <Segmented onband label="Vue de" value={app.scope} onchange={(x) => (app.scope = x)} options={[{ value: 0, label: 'Le foyer' }, ...[1, 2].map((n) => ({ value: n, label: name(n), color: `var(--p${n})` }))]} />
+  {/snippet}
   {#if v.exists}
-    <p class="big">{both ? 'Reste disponible à deux :' : 'Il vous reste'} <span class="num">{euros(g.rest)}</span></p>
-    <p class="sub">{both ? `Les budgets personnels de ${name(1)} et ${name(2)} réunis.` : `Votre situation seulement. Pour voir le foyer entier, activez le suivi de ${name(2 - me)} dans les réglages.`}</p>
+    <p class="big">{both ? 'Reste disponible à deux :' : `Reste disponible ${of(name(app.scope))} :`} <span class="num">{euros(g.rest)}</span></p>
+    <p class="sub">{both ? `Les budgets personnels ${of(name(1))} et ${of(name(2))} réunis.` : `Sa participation aux dépenses communes et ses dépenses personnelles.`}</p>
   {/if}
 </Band>
 

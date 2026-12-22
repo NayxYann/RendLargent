@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { euros, monthName } from '../lib/format'
+  import { euros, monthName, of } from '../lib/format'
   import { app, isMe, name } from '../lib/state.svelte'
   import Amount from '../parts/Amount.svelte'
+  import Avatar from '../parts/Avatar.svelte'
   import Band from '../parts/Band.svelte'
   import Icon from '../parts/Icon.svelte'
   import NotStarted from '../parts/NotStarted.svelte'
@@ -25,18 +26,20 @@
 
 <Band>
   {#snippet actions()}
-    {#if app.boot!.settings.partner}
-      <Segmented onband label="Budget personnel de" value={who} onchange={(x) => (app.who = x)} options={[1, 2].map((n) => ({ value: n, label: name(n) }))} />
-    {/if}
     {#if v.exists}
       <Segmented onband label="Affichage" value={app.charts} onchange={(x) => (app.charts = x)} options={[{ value: false, label: 'Le mois' }, { value: true, label: 'Graphiques' }]} />
       {#if !locked}<button type="button" class="btn" title="Ctrl + N" onclick={() => add('personnelle')}><Icon name="add" />Ajouter une dépense</button>{/if}
     {/if}
   {/snippet}
+  <div class="people" role="radiogroup" aria-label="Budget personnel de">
+    {#each [1, 2] as n (n)}
+      <button type="button" role="radio" aria-checked={who === n} onclick={() => (app.who = n)}><Avatar person={n} size={who === n ? 40 : 28} />{who === n ? `Budget ${of(name(n))}` : name(n)}</button>
+    {/each}
+  </div>
   {#if v.exists}
     <p class="big">
-      {#if p.rest >= 0}{me ? 'Il vous reste' : `Il reste à ${name(who)}`} <span class="num">{euros(p.rest)}</span>
-      {:else}{me ? 'Vous dépassez' : `${name(who)} dépasse`} de <span class="num">{euros(-p.rest)}</span>{/if}
+      {#if p.rest >= 0}{me ? `${name(who)}, il vous reste` : `Il reste à ${name(who)}`} <span class="num">{euros(p.rest)}</span>
+      {:else}{me ? `${name(who)}, vous dépassez` : `${name(who)} dépasse`} de <span class="num">{euros(-p.rest)}</span>{/if}
     </p>
     <div class="sum" role="group" aria-label="Calcul du reste disponible">
       <div><b class="num">{euros(p.income)}</b><span>Revenus personnels</span></div>
@@ -61,12 +64,12 @@
     {/if}
     <div class="cols">
       <section class="card">
-        <div class="head"><h2>Dépenses personnelles</h2></div>
+        <div class="head"><h2>Dépenses personnelles {of(name(who))}</h2></div>
         <OpTable ops={expenses} kind="personnelle" month={app.month} person={who} {locked} addLabel="Ajouter une dépense" emptyText="Téléphone, danse, sport… Ces dépenses ne changent rien au budget couple." />
       </section>
       <div class="stack">
         <section class="card">
-          <div class="head"><h2>Revenus personnels</h2><b class="num">{euros(p.income)}</b></div>
+          <div class="head"><h2>Revenus {of(name(who))}</h2><b class="num">{euros(p.income)}</b></div>
           {#each shared as o (o.id)}
             <div class={['line', { out: !o.inPersonal }]}>
               <span class="grow"><button type="button" class="plain" disabled={locked} onclick={() => (app.modal = { type: 'op', op: o, kind: 'revenu', month: app.month, person: who })}>{o.name}</button>
@@ -119,7 +122,12 @@
 </main>
 
 <style>
-  .big { margin-top: 22px; font-family: var(--display); font-size: clamp(27px, 3.4vw, 40px); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; }
+  .people { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+  .people button { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 15px 0 7px; border: 1px solid rgb(255 255 255 / 0.4); border-radius: 999px; background: none; color: #fff; font-weight: 600; }
+  .people button:hover { background: rgb(255 255 255 / 0.14); }
+  .people [aria-checked='true'] { height: 54px; padding: 0 24px 0 8px; border-color: #fff; background: #fff; color: #1b2133; font-family: var(--display); font-size: 23px; font-weight: 700; letter-spacing: -0.01em; }
+  .people [aria-checked='true']:hover { background: #fff; }
+  .big { margin-top: 18px; font-family: var(--display); font-size: clamp(27px, 3.4vw, 40px); font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; }
   .sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 14px; }
   .sum div { display: grid; }
   .sum b { font-size: 19px; }

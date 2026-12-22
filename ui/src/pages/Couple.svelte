@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cap, day, euros, input, monthName, percent, plural } from '../lib/format'
+  import { cap, day, euros, monthName, percent, plural } from '../lib/format'
   import { act, app, categoriesOf, category, go, name, toast, write, guard } from '../lib/state.svelte'
   import type { Transfer } from '../lib/types'
   import Balance from '../parts/Balance.svelte'
@@ -27,7 +27,7 @@
   const removeTransfer = (t: Transfer) =>
     guard(async () => {
       await write('transfer_delete', { id: t.id })
-      toast('Virement retiré.', { undo: () => act('transfer_add', { ...t, amount: input(t.amount) }) })
+      toast('Virement retiré.', { undo: true })
     })
 </script>
 

@@ -15,7 +15,7 @@ export type ModalState =
   | { type: 'saving'; goal: Goal; withdraw: boolean }
   | { type: 'confirm'; title: string; text: string; actions: Action[] }
 
-interface Toast { id: number; text: string; bad: boolean; undo?: () => unknown }
+interface Toast { id: number; text: string; bad: boolean; undo: boolean }
 
 export const app = $state({
   boot: null as Boot | null,
@@ -28,6 +28,8 @@ export const app = $state({
   charts: false,
   /** Personne affichée dans le budget personnel. */
   who: 1,
+  /** Vue d'ensemble : 0 pour le foyer, sinon une personne. */
+  scope: 0,
   modal: null as ModalState | null,
   toasts: [] as Toast[],
   update: { status: 'inconnu', version: '', notes: '', progress: 0, message: '' } as UpdateState,
@@ -52,7 +54,6 @@ export async function reload() {
   ])
   if (mine !== ticket) return
   if (!app.boot) app.who = boot.settings.me
-  if (!boot.settings.partner) app.who = boot.settings.me
   Object.assign(app, { boot, month, view, history, goals })
 }
 
@@ -62,9 +63,9 @@ export async function go(month: string) {
 }
 
 let toastId = 0
-export function toast(text: string, opts: { bad?: boolean; undo?: () => unknown } = {}) {
+export function toast(text: string, opts: { bad?: boolean; undo?: boolean } = {}) {
   const id = ++toastId
-  app.toasts = [...app.toasts.slice(-2), { id, text, bad: !!opts.bad, undo: opts.undo }]
+  app.toasts = [...app.toasts.filter((t) => t.text !== text).slice(-2), { id, text, bad: !!opts.bad, undo: !!opts.undo }]
   setTimeout(() => dismiss(id), opts.undo || opts.bad ? 9000 : 4000)
 }
 export function dismiss(id: number) {
@@ -83,9 +84,25 @@ export async function guard<T>(f: () => Promise<T>): Promise<T | undefined> {
 /** Écrit, puis recharge. Lève `ApiError` si la saisie est refusée. */
 export async function write<T = void>(cmd: string, args: unknown = {}): Promise<T> {
   const r = await api<T>(cmd, args)
+  // Une nouvelle action : « Annuler » ne désignerait plus la bonne.
+  app.toasts = app.toasts.filter((t) => !t.undo)
   await reload()
   return r
 }
+/** Ctrl + Z et Ctrl + Y : se rend au mois concerné pour montrer l'effet. */
+export const replay = (cmd: 'undo' | 'redo') =>
+  guard(async () => {
+    try {
+      const done = await write<{ label: string; month: string | null } | null>(cmd)
+      if (!done) return
+      if (done.month && done.month !== app.month) await go(done.month)
+      toast(`${cmd === 'undo' ? 'Annulé' : 'Rétabli'} : ${done.label}.`)
+    } catch (e) {
+      await reload()
+      throw e
+    }
+  })
+
 export const act = (cmd: string, args: unknown = {}, done = '') =>
   guard(async () => {
     await write(cmd, args)
@@ -97,7 +114,7 @@ export const fieldsOf = (e: unknown): Record<string, string> => {
   return { _: e instanceof Error ? e.message : String(e) }
 }
 
-export const name = (p: number) => app.boot?.settings.names[p - 1] ?? ''
+export const name = (p: number) => app.boot?.people[p - 1]?.name ?? ''
 export const isMe = (p: number) => app.boot?.settings.me === p
 export const category = (id: number): Category | undefined => app.boot?.categories.find((c) => c.id === id)
 export const categoriesOf = (kind: CategoryKind, keep = 0) =>
@@ -112,7 +129,7 @@ export function removeOp(op: Op) {
   const run = (mode: 'seul' | 'suite') =>
     guard(async () => {
       await write('op_delete', { id: op.id, mode })
-      toast(`« ${op.name} » supprimé.`, { undo: () => act('op_restore', { id: op.id, mode }) })
+      toast(`« ${op.name} » supprimé.`, { undo: true })
     })
   if (!op.recurring) return void run('seul')
   ask(`Supprimer « ${op.name} » ?`, 'Cette opération revient chaque mois. Les autres mois déjà enregistrés ne changent pas.', [

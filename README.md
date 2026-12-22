@@ -47,6 +47,7 @@ sauvegarde sur un autre support (Réglages › Sauvegarder dans un fichier).
 
 | Touche | Action |
 |---|---|
+| `Ctrl Z` / `Ctrl Y` | annuler / rétablir |
 | `Ctrl N` | ajouter une dépense |
 | `Ctrl F` | rechercher dans tous les mois |
 | `Alt ←` / `Alt →` | mois précédent / suivant |

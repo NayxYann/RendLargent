@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import { listen } from '@tauri-apps/api/event'
   import { inApp, native } from './lib/api'
-  import { app, checkUpdate, dismiss, guard, installUpdate, reload, type Page } from './lib/state.svelte'
+  import { app, checkUpdate, dismiss, guard, installUpdate, reload, replay, type Page } from './lib/state.svelte'
+  import { colorOf } from './lib/people'
   import Dialogs from './parts/Dialogs.svelte'
   import Icon from './parts/Icon.svelte'
   import type { IconName } from './lib/icons'
@@ -29,7 +30,18 @@
   let systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
   $effect(() => {
     const dark = s?.theme === 'sombre' || (s?.theme !== 'clair' && systemDark)
-    document.documentElement.dataset.theme = dark ? 'sombre' : 'clair'
+    const root = document.documentElement
+    root.dataset.theme = dark ? 'sombre' : 'clair'
+    for (const p of app.boot?.people ?? []) {
+      const c = colorOf(p.color)[dark ? 'sombre' : 'clair']
+      root.style.setProperty(`--p${p.id}`, c.main)
+      root.style.setProperty(`--on-p${p.id}`, c.on)
+      // L'onglet et le bandeau du budget personnel prennent la couleur de la personne.
+      if (p.id === app.who) {
+        root.style.setProperty('--perso', c.band)
+        root.style.setProperty('--perso-soft', c.soft)
+      }
+    }
   })
 
   let view = $state<HTMLElement>()
@@ -59,6 +71,12 @@
   function keys(e: KeyboardEvent) {
     if (!e.ctrlKey || e.altKey || app.modal || !s?.ready) return
     const k = e.key.toLowerCase()
+    if (k === 'z' || k === 'y') {
+      // Dans un champ, ces touches corrigent la frappe, comme partout.
+      if ((e.target as Element).closest('input:not([type=checkbox])')) return
+      e.preventDefault()
+      return void replay(k === 'y' || e.shiftKey ? 'redo' : 'undo')
+    }
     const tab = tabs[+k - 1]
     if (tab) { e.preventDefault(); app.page = tab.id }
     else if (k === 'f') { e.preventDefault(); app.page = 'recherche' }
@@ -92,6 +110,9 @@
       <span class="grow"></span>
       {#if app.update.status === 'disponible'}<button type="button" class="btn small" onclick={installUpdate}>Mettre à jour vers {app.update.version}</button>
       {:else if app.update.status === 'telechargement'}<span class="small muted">Mise à jour : {Math.round(app.update.progress * 100)} %</span>{/if}
+      <button type="button" class="tool" disabled={!app.boot.undo} title={app.boot.undo ? `Annuler : ${app.boot.undo} (Ctrl + Z)` : 'Rien à annuler'} aria-label="Annuler la dernière action" onclick={() => replay('undo')}><Icon name="undo" size={20} /></button>
+      <button type="button" class="tool" disabled={!app.boot.redo} title={app.boot.redo ? `Rétablir : ${app.boot.redo} (Ctrl + Y)` : 'Rien à rétablir'} aria-label="Rétablir l'action annulée" onclick={() => replay('redo')}><Icon name="redo" size={20} /></button>
+      <span class="sep"></span>
       <button type="button" class="tool" aria-current={app.page === 'recherche' ? 'page' : undefined} title="Rechercher (Ctrl + F)" aria-label="Rechercher" onclick={() => (app.page = 'recherche')}><Icon name="search" size={20} /></button>
       <button type="button" class="tool" aria-current={app.page === 'reglages' ? 'page' : undefined} title="Réglages" aria-label="Réglages" onclick={() => (app.page = 'reglages')}><Icon name="settings" size={20} /></button>
     </nav>
@@ -112,7 +133,7 @@
   {#each app.toasts as t (t.id)}
     <div class={['toast', { bad: t.bad }]}>
       <span class="grow">{t.text}</span>
-      {#if t.undo}<button type="button" class="link" onclick={() => { dismiss(t.id); t.undo?.() }}>Annuler</button>{/if}
+      {#if t.undo}<button type="button" class="link" onclick={() => { dismiss(t.id); replay('undo') }}>Annuler</button>{/if}
       <button type="button" class="x" aria-label="Fermer" onclick={() => dismiss(t.id)}><Icon name="close" size={16} /></button>
     </div>
   {/each}
@@ -120,7 +141,7 @@
 
 <style>
   .shell { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
-  nav { display: flex; align-items: flex-end; gap: 10px; padding: 10px 18px 0; background: var(--card); }
+  nav { display: flex; align-items: flex-end; gap: 6px; padding: 10px 18px 0; background: var(--card); }
   .brand { align-self: center; padding: 0 12px 8px 10px; font-family: var(--display); font-weight: 750; font-size: 18px; letter-spacing: -0.02em; }
   .tabs { display: flex; align-items: flex-end; gap: 5px; }
   .tab { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border: 0; border-radius: 12px 12px 0 0; background: var(--tint); font-weight: 600; font-size: 14.5px; white-space: nowrap; }
@@ -130,7 +151,9 @@
   .tab:focus-visible { outline-offset: -4px; }
   .tab[aria-current]:focus-visible { outline-color: #fff; }
   .tool { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 6px; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
-  .tool:hover, .tool[aria-current] { background: var(--soft); color: var(--ink); }
+  .tool:disabled { opacity: 0.35; }
+  .sep { align-self: center; width: 1px; height: 22px; margin-bottom: 6px; background: var(--line); }
+  .tool:hover:not(:disabled), .tool[aria-current] { background: var(--soft); color: var(--ink); }
   nav .btn { margin-bottom: 9px; }
   @media (max-width: 1060px) { .brand { display: none; } .tab { padding: 0 12px; } .tab.big { padding: 0 15px; } }
   .view { overflow: auto; }
