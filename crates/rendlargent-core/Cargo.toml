@@ -9,7 +9,7 @@ publish = false
 description = "Cœur de RendLargent : calculs au centime, base locale, sauvegardes, mises à jour."
 
 [dependencies]
-dirs = "6"
+dirs = "7"
 jiff = "1.1.1"
 log = "0.4"
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
