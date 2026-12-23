@@ -7,6 +7,27 @@ fichier.
 
 ## [Non publié]
 
+## [0.0.3] — 2026-12-23 · À deux ordinateurs
+
+### Ajouté
+
+- Partage entre deux ordinateurs : chacun le sien, un seul budget. RendLargent
+  dépose les saisies, chiffrées, dans un dossier que vous partagez déjà à deux
+  (iCloud Drive, OneDrive, disque réseau). Aucun serveur, aucun compte à créer.
+  Réglages › « Partage entre deux ordinateurs ».
+- On peut continuer à saisir sans Internet : tout se recopie au retour. Si la même
+  ligne a été changée des deux côtés, la plus récente est gardée et l'autre
+  version reste proposée.
+- Sessions : chacun la sienne, avec un mot de passe facultatif et un code de
+  secours en cas d'oubli.
+- « Garder mon budget personnel pour moi » : il n'est plus visible par l'autre, et
+  n'est pas envoyé dans le dossier partagé.
+
+### Modifié
+
+- Deux ordinateurs qui commencent le même mois ne créent pas de doublon.
+- Restaurer une sauvegarde vaut pour les deux ordinateurs quand ils sont reliés.
+
 ## [0.0.2] — 2026-12-23 · Chacun sa couleur
 
 ### Ajouté

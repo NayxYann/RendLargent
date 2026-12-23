@@ -362,7 +362,7 @@ impl Store {
             journal::start(&self.conn)?;
             let value = f(self)?;
             let changes = journal::stop(&self.conn)?;
-            let stamp = journal::next_stamp(&self.clock, &self.device);
+            let stamp = self.next_stamp(&self.clock);
             for c in &changes {
                 if !(auto && c.before.is_none())
                     && let Some(t) = journal::table(c.table)
@@ -381,6 +381,45 @@ impl Store {
                 .execute_batch("ROLLBACK TO action; RELEASE action")?;
         }
         result
+    }
+
+    /// Écrit d'un bloc sans rien noter : fusion avec un autre ordinateur.
+    pub(crate) fn quietly<T>(&mut self, f: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        self.conn
+            .execute_batch("SAVEPOINT quiet; PRAGMA defer_foreign_keys = ON;")?;
+        let result = f(self).and_then(|v| {
+            self.conn.execute_batch("RELEASE quiet")?;
+            Ok(v)
+        });
+        if result.is_err() {
+            self.conn
+                .execute_batch("ROLLBACK TO quiet; RELEASE quiet")?;
+        }
+        result
+    }
+
+    pub(crate) fn clock(&self) -> &str {
+        &self.clock
+    }
+
+    pub(crate) fn set_clock(&mut self, clock: String) {
+        self.clock = std::mem::take(&mut self.clock).max(clock);
+    }
+
+    pub(crate) fn next_stamp(&self, after: &str) -> String {
+        journal::next_stamp(after, &self.device)
+    }
+
+    /// Vide le budget, avant de recevoir celui d'un partage.
+    pub(crate) fn empty(&mut self) -> Result<()> {
+        self.quietly(|s| {
+            for t in journal::TABLES.iter().rev() {
+                s.conn.execute(&format!("DELETE FROM {}", t.name), [])?;
+            }
+            Ok(())
+        })?;
+        self.clock.clear();
+        Ok(())
     }
 
     /// Annule (ou rétablit) les modifications d'une action. Refusé si une de ces
@@ -461,15 +500,57 @@ impl Store {
     pub fn people(&self) -> Result<Vec<Person>> {
         let mut st = self
             .conn
-            .prepare("SELECT id, name, color FROM people ORDER BY id")?;
+            .prepare("SELECT id, name, color, private, code <> '' FROM people ORDER BY id")?;
         let rows = st.query_map([], |r| {
             Ok(Person {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 color: r.get(2)?,
+                private: r.get(3)?,
+                protected: r.get(4)?,
+                hidden: false,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Confidentialité et empreintes des mots de passe : `(privé, mot de passe,
+    /// code de secours)`.
+    pub(crate) fn guard_of(&self, person: u8) -> Result<(bool, String, String)> {
+        Ok(self.conn.query_row(
+            "SELECT private, code, recovery FROM people WHERE id = ?1",
+            [person],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?)
+    }
+
+    pub(crate) fn set_guard(&self, person: u8, guard: &(bool, String, String)) -> Result<()> {
+        self.conn.execute(
+            "UPDATE people SET private = ?2, code = ?3, recovery = ?4 WHERE id = ?1",
+            params![person, guard.0, guard.1, guard.2],
+        )?;
+        Ok(())
+    }
+
+    /// Refuse l'action en cours si elle touche au budget personnel d'une
+    /// personne qui le garde pour elle.
+    pub(crate) fn check_hidden(&self, hidden: [bool; 2]) -> Result<()> {
+        for (i, _) in hidden.iter().enumerate().filter(|(_, h)| **h) {
+            let touched: bool = self.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM temp.journal j JOIN ops o ON j.tbl = 'ops' AND o.id = j.key
+                        WHERE o.person = ?1 AND o.kind IN ('personnelle', 'revenu_perso'))
+                     OR EXISTS (SELECT 1 FROM temp.journal j JOIN goals g ON j.tbl = 'goals' AND g.id = j.key
+                        WHERE g.owner = ?1)
+                     OR EXISTS (SELECT 1 FROM temp.journal j JOIN savings v ON j.tbl = 'savings' AND v.id = j.key
+                        JOIN goals g ON g.id = v.goal_id WHERE g.owner = ?1)",
+                [i as i64 + 1],
+                |r| r.get(0),
+            )?;
+            if touched {
+                return Err(Error::refused("Ce budget personnel est privé."));
+            }
+        }
+        Ok(())
     }
 
     /// Enregistre les deux personnes : prénoms et couleurs doivent différer.

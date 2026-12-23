@@ -15,7 +15,8 @@ français**. L'interface vouvoie, la documentation tutoie.
 
 - `crates/rendlargent-core` : tout ce qui touche à l'argent. `calc.rs` (fonctions
   pures), `store.rs` (base, mois, récurrences), `journal.rs`
-  (historique des modifications), `backup.rs`, `api.rs` (porte
+  (historique des modifications), `sync.rs` (partage par dossier), `secret.rs`
+  (chiffrement), `backup.rs`, `api.rs` (porte
   d'entrée unique), `update.rs`, `demo.rs` (budget fictif).
 - `crates/rendlargent` : la fenêtre (fichiers, mises à jour, désinstallation).
 - `ui/` : l'interface. **Elle ne calcule pas** le budget : elle affiche ce que le
@@ -34,6 +35,10 @@ français**. L'interface vouvoie, la documentation tutoie.
   migration dans `Store::init` et un test avec un fichier de l'ancienne version.
   Ne jamais modifier `SCHEMA_V1` ni `SCHEMA_V2`. Toute table du budget est déclarée
   dans `journal::TABLES` (annuler / rétablir en dépend).
+- Le format de `sync.rs` est lu par une autre version de l'application, sur un autre
+  ordinateur : changer le schéma ou `Snapshot` impose de réfléchir aux deux sens.
+  `tests/partage.rs` simule plusieurs ordinateurs ; toute règle de fusion y a son cas.
+- Une nouvelle commande de lecture doit filtrer `hidden` (budget privé) dans `api.rs`.
 - Jamais de `DELETE` sur une table du budget : `deleted = 1`. Un identifiant se crée
   avec `journal::new_id()`.
 - Jamais de données réelles dans le dépôt, il est public : captures avec `--demo`.

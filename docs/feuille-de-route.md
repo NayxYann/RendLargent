@@ -5,11 +5,7 @@
 - **Alpha 0.0.1** : tout le cahier des charges (budget couple, budget personnel,
   mois, récurrences, graphiques, épargne, sauvegardes, installeur, mises à jour).
 - **Alpha 0.0.2** : budget personnel de chacun, couleurs, annuler / rétablir.
-
-## En cours
-
-- **Alpha 0.0.3** : sessions, et partage entre deux ordinateurs par un dossier
-  chiffré (iCloud, OneDrive…).
+- **Alpha 0.0.3** : sessions, partage entre deux ordinateurs par un dossier chiffré.
 
 ## Idées pour la suite
 
@@ -20,7 +16,7 @@
 - Budget prévu par catégorie, avec alerte de dépassement.
 - Import d'un relevé bancaire (CSV).
 - Copie automatique vers un second dossier (clé USB, disque externe).
-- Protection par mot de passe et chiffrement du fichier.
+- Chiffrement du fichier de données local.
 
 ## Avant la 1.0.0
 

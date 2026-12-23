@@ -73,9 +73,15 @@ pub fn check(path: &Path) -> Result<()> {
 /// Remplace les données par celles de `source`, après vérification et après
 /// une copie de sécurité des données actuelles.
 pub fn restore(store: &mut Store, source: &Path, backups: &Path, stamp: &str) -> Result<()> {
+    check(source)?;
+    safety_copy(store, backups, stamp)?;
+    load(store, source)
+}
+
+/// Charge une sauvegarde vérifiée à la place du contenu de `store`.
+pub fn load(store: &mut Store, source: &Path) -> Result<()> {
     let src = open_read_only(source)?;
     verify(&src)?;
-    safety_copy(store, backups, stamp)?;
     {
         let b = rusqlite::backup::Backup::new(&src, &mut store.conn)?;
         b.run_to_completion(1000, Duration::from_millis(5), None)?;
@@ -86,8 +92,12 @@ pub fn restore(store: &mut Store, source: &Path, backups: &Path, stamp: &str) ->
     store.ready()
 }
 
+pub fn safety_path(backups: &Path, stamp: &str) -> PathBuf {
+    backups.join(format!("avant-{stamp}.{EXTENSION}"))
+}
+
 pub fn safety_copy(store: &Store, backups: &Path, stamp: &str) -> Result<()> {
-    export(store, &backups.join(format!("avant-{stamp}.{EXTENSION}")))?;
+    export(store, &safety_path(backups, stamp))?;
     prune(backups, "avant", KEEP_SAFETY);
     Ok(())
 }
@@ -148,7 +158,10 @@ pub fn local(backups: &Path, name: &str) -> Result<PathBuf> {
 
 /// Toutes les opérations dans un fichier lisible par Excel (français) :
 /// point-virgule, virgule décimale, UTF-8 avec marque d'ordre.
-pub fn export_csv(store: &Store, target: &Path) -> Result<()> {
+///
+/// `hidden` : budgets personnels privés, laissés de côté.
+pub fn export_csv(store: &Store, target: &Path, hidden: [bool; 2]) -> Result<()> {
+    let hides = |p: u8| p > 0 && hidden[usize::from(p) - 1];
     let people = store.people()?;
     let who = |p: u8| {
         people
@@ -162,8 +175,12 @@ pub fn export_csv(store: &Store, target: &Path) -> Result<()> {
         .into_iter()
         .map(|c| (c.id, c.name))
         .collect();
-    let goals: std::collections::HashMap<i64, String> =
-        store.goals()?.into_iter().map(|g| (g.id, g.name)).collect();
+    let goals: std::collections::HashMap<i64, String> = store
+        .goals()?
+        .into_iter()
+        .filter(|g| !hides(g.owner))
+        .map(|g| (g.id, g.name))
+        .collect();
     let mut rows = vec![
         [
             "Mois",
@@ -180,6 +197,7 @@ pub fn export_csv(store: &Store, target: &Path) -> Result<()> {
     ];
     let mut ops = store.all_ops()?;
     ops.reverse();
+    ops.retain(|o| !matches!(o.kind, Kind::Personnelle | Kind::RevenuPerso) || !hides(o.person));
     for o in ops {
         let kind = match o.kind {
             Kind::Revenu => "Revenu du couple",
@@ -213,6 +231,9 @@ pub fn export_csv(store: &Store, target: &Path) -> Result<()> {
         ]);
     }
     for v in store.savings(None)? {
+        if !goals.contains_key(&v.goal_id) {
+            continue;
+        }
         rows.push([
             v.month,
             v.date,

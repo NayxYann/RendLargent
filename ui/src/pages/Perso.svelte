@@ -1,6 +1,6 @@
 <script lang="ts">
   import { euros, monthName, of } from '../lib/format'
-  import { app, isMe, name } from '../lib/state.svelte'
+  import { app, hidden, isMe, name } from '../lib/state.svelte'
   import Amount from '../parts/Amount.svelte'
   import Avatar from '../parts/Avatar.svelte'
   import Band from '../parts/Band.svelte'
@@ -26,7 +26,7 @@
 
 <Band>
   {#snippet actions()}
-    {#if v.exists}
+    {#if v.exists && !hidden(who)}
       <Segmented onband label="Affichage" value={app.charts} onchange={(x) => (app.charts = x)} options={[{ value: false, label: 'Le mois' }, { value: true, label: 'Graphiques' }]} />
       {#if !locked}<button type="button" class="btn" title="Ctrl + N" onclick={() => add('personnelle')}><Icon name="add" />Ajouter une dépense</button>{/if}
     {/if}
@@ -36,7 +36,7 @@
       <button type="button" role="radio" aria-checked={who === n} onclick={() => (app.who = n)}><Avatar person={n} size={who === n ? 40 : 28} />{who === n ? `Budget ${of(name(n))}` : name(n)}</button>
     {/each}
   </div>
-  {#if v.exists}
+  {#if v.exists && !hidden(who)}
     <p class="big">
       {#if p.rest >= 0}{me ? `${name(who)}, il vous reste` : `Il reste à ${name(who)}`} <span class="num">{euros(p.rest)}</span>
       {:else}{me ? `${name(who)}, vous dépassez` : `${name(who)} dépasse`} de <span class="num">{euros(-p.rest)}</span>{/if}
@@ -54,7 +54,9 @@
 </Band>
 
 <main>
-  {#if !v.exists}
+  {#if hidden(who)}
+    <section class="card empty"><Icon name="lock" size={28} /><p>{name(who)} garde son budget personnel privé. Le budget couple, lui, est complet : la participation de chacun y figure.</p></section>
+  {:else if !v.exists}
     <NotStarted />
   {:else if app.charts}
     <PersoCharts />

@@ -11,7 +11,29 @@ export interface Settings {
   autoUpdate: boolean
   ready: boolean
 }
-export interface Person { id: number; name: string; color: string }
+export interface Person {
+  id: number
+  name: string
+  color: string
+  private: boolean
+  protected: boolean
+  /** Budget personnel non consultable dans cette session. */
+  hidden: boolean
+}
+/** Une ligne du budget, telle qu'enregistrée (0 / 1 pour vrai et faux). */
+type Row = { name?: string; amount?: number; person?: number; date?: string; kind?: string; deleted?: number }
+export interface Conflict { id: string; table: string; mine: boolean; person: number; kept: Row; lost: Row }
+export interface Share {
+  folder: string
+  code: string
+  person: number
+  name: string
+  last: string
+  error: string
+  warning: string
+  peers: { device: string; name: string; person: number; news: string }[]
+  conflicts: Conflict[]
+}
 export interface Category {
   id: number
   kind: CategoryKind
@@ -101,6 +123,9 @@ export interface Boot {
   currentMonth: string
   settings: Settings
   people: Person[]
+  /** Personne connectée ; null : session fermée. */
+  session: number | null
+  share: Share | null
   /** Prochaine action à annuler, à rétablir. */
   undo: string | null
   redo: string | null

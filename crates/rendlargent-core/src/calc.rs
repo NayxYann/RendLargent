@@ -84,7 +84,7 @@ pub fn couple(
 }
 
 /// Résultat du mois pour une personne.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Personal {
     /// Revenus repris du budget couple.

@@ -13,6 +13,7 @@ export type ModalState =
   | { type: 'transfer' }
   | { type: 'goal'; goal?: Goal }
   | { type: 'saving'; goal: Goal; withdraw: boolean }
+  | { type: 'conflicts' }
   | { type: 'confirm'; title: string; text: string; actions: Action[] }
 
 interface Toast { id: number; text: string; bad: boolean; undo: boolean }
@@ -42,8 +43,8 @@ let ticket = 0
 export async function reload() {
   const mine = ++ticket
   const boot = await api<Boot>('boot')
-  if (boot.broken) {
-    if (mine === ticket) app.boot = boot
+  if (boot.broken || boot.session === null) {
+    if (mine === ticket) Object.assign(app, { boot, view: null, modal: null, history: [], goals: [] })
     return
   }
   const month = app.month || boot.currentMonth
@@ -53,7 +54,8 @@ export async function reload() {
     api<Goal[]>('goals'),
   ])
   if (mine !== ticket) return
-  if (!app.boot) app.who = boot.settings.me
+  if (app.boot?.session !== boot.session) app.who = app.scope = boot.session
+  if (boot.people.every((p) => !p.hidden) && !app.boot?.session) app.scope = 0
   Object.assign(app, { boot, month, view, history, goals })
 }
 
@@ -115,7 +117,15 @@ export const fieldsOf = (e: unknown): Record<string, string> => {
 }
 
 export const name = (p: number) => app.boot?.people[p - 1]?.name ?? ''
-export const isMe = (p: number) => app.boot?.settings.me === p
+export const isMe = (p: number) => app.boot?.session === p
+export const hidden = (p: number) => !!app.boot?.people[p - 1]?.hidden
+
+/** Boîte de dialogue « choisir un dossier ». */
+export async function pickFolder() {
+  const ok = await (inApp ? native<boolean>('pick_folder') : api<boolean>('pick_folder'))
+  return ok ? api<{ folder: string; exists: boolean }>('share_folder') : null
+}
+
 export const category = (id: number): Category | undefined => app.boot?.categories.find((c) => c.id === id)
 export const categoriesOf = (kind: CategoryKind, keep = 0) =>
   (app.boot?.categories ?? []).filter((c) => c.kind === kind && (!c.archived || c.id === keep))

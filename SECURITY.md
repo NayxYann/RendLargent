@@ -16,7 +16,13 @@ Seule la dernière version publiée reçoit des correctifs.
 ## Ce que fait RendLargent pour ta sécurité
 
 - **Données locales** : un fichier SQLite dans `%APPDATA%\RendLargent`. Aucun
-  serveur, aucune statistique d'usage. Le fichier n'est pas chiffré.
+  serveur, aucune statistique d'usage. Le fichier n'est pas chiffré, et le mot de
+  passe d'une session ne le chiffre pas : il en protège l'ouverture dans
+  RendLargent.
+- **Partage** (facultatif) : les fichiers du dossier partagé sont chiffrés et
+  scellés (XChaCha20-Poly1305), avec une clé tirée d'un code de 80 bits que seuls vos
+  deux ordinateurs connaissent. Le code est gardé dans `appareil.json`, à côté des
+  données. Un budget personnel privé n'y est jamais écrit.
 - **Une seule connexion possible** : la lecture de la liste des versions de ce
   dépôt et le téléchargement d'une mise à jour. Rien du budget n'est envoyé. La
   vérification au démarrage se désactive.

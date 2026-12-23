@@ -19,8 +19,12 @@ la fin du mois.
 - **Mois par mois** : les dépenses récurrentes reviennent seules, un mois peut
   être clôturé, l'historique reste.
 - **Graphiques, comparaisons, épargne, recherche.**
-- **Privé** : tout est dans un fichier sur ton ordinateur. Pas de compte, pas de
-  connexion à la banque, pas d'envoi.
+- **À deux ordinateurs** : le même budget chez chacun, par un dossier partagé
+  (iCloud Drive, OneDrive…) où tout est chiffré.
+- **Sessions** : un profil et une couleur par personne, mot de passe facultatif,
+  budget personnel privé si tu veux.
+- **Privé** : tout est dans un fichier sur ton ordinateur. Pas de serveur, pas de
+  connexion à la banque.
 
 ![Budget personnel](docs/images/perso.png)
 
@@ -42,6 +46,18 @@ Dans `%APPDATA%\RendLargent` : `budget.db`, et le dossier `sauvegardes` (une
 copie par jour d'utilisation, les 14 dernières). Le fichier n'est pas chiffré :
 quelqu'un qui a accès à ta session Windows peut le lire. Pense à enregistrer une
 sauvegarde sur un autre support (Réglages › Sauvegarder dans un fichier).
+
+## Partager entre deux ordinateurs
+
+1. Crée un dossier dans iCloud Drive (ou OneDrive) et partage-le avec l'autre
+   personne, avec le droit de modifier. Demande à Windows de le garder toujours sur
+   l'appareil.
+2. Premier ordinateur : Réglages › Partage entre deux ordinateurs › Partager ce
+   budget. Choisis ce dossier et note le code.
+3. Second ordinateur : installe RendLargent, « Rejoindre un budget partagé », même
+   dossier, même code.
+
+Ne mets jamais `budget.db` lui-même dans un dossier synchronisé.
 
 ## Raccourcis
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { input } from '../lib/format'
-  import { app, fieldsOf, name, toast, write } from '../lib/state.svelte'
+  import { app, fieldsOf, hidden, name, toast, write } from '../lib/state.svelte'
   import type { Goal } from '../lib/types'
   import Field from './Field.svelte'
   import Modal from './Modal.svelte'
@@ -18,7 +18,7 @@
   let errors = $state<Record<string, string>>({})
   const owners = $derived([
     { value: 0, label: 'Commun' },
-    ...[1, 2].map((p) => ({ value: p, label: name(p), color: `var(--p${p})` })),
+    ...[1, 2].filter((p) => !hidden(p)).map((p) => ({ value: p, label: name(p), color: `var(--p${p})` })),
   ])
   async function save() {
     try {

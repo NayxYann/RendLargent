@@ -2,10 +2,15 @@
 //! navigateur. Jamais livré. Écoute seulement sur cette machine.
 //!
 //!   cargo run -p rendlargent-core --example serveur -- [--demo] [--date 2026-12-22]
+//!       [--port 4178] [--partage DOSSIER]
+//!
+//! `--partage` remplace la boîte de dialogue : deux serveurs sur le même dossier
+//! se comportent comme deux ordinateurs.
 //!
 //! puis `npm run dev` dans `ui/`. Les données sont dans un dossier temporaire.
 
-use rendlargent_core::{api::Engine, demo};
+use rendlargent_core::{api::Engine, demo, sync};
+use std::sync::Mutex;
 use tiny_http::{Header, Method, Response, Server};
 
 fn main() {
@@ -32,6 +37,8 @@ fn main() {
         drop(s);
         engine = Engine::open(dir.path(), today);
     }
+    let shared = after("--partage");
+    let engine = Mutex::new(engine);
     let server = Server::http(format!("127.0.0.1:{port}")).expect("port libre");
     println!(
         "moteur prêt : http://127.0.0.1:{port} ({})",
@@ -46,7 +53,16 @@ fn main() {
         let mut body = String::new();
         let _ = rq.as_reader().read_to_string(&mut body);
         let args = serde_json::from_str(&body).unwrap_or_default();
-        let (code, text) = match engine.dispatch(&cmd, args) {
+        sync::cycle(&engine);
+        let answer = if cmd == "pick_folder" {
+            let mut e = engine.lock().expect("moteur");
+            shared.iter().for_each(|d| e.set_picked(d.into()));
+            Ok(shared.is_some().into())
+        } else {
+            engine.lock().expect("moteur").dispatch(&cmd, args)
+        };
+        sync::cycle(&engine);
+        let (code, text) = match answer {
             Ok(v) => (200, v.to_string()),
             Err(e) => (400, serde_json::to_string(&e).unwrap_or_default()),
         };

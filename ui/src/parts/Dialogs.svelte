@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, type Action } from '../lib/state.svelte'
+  import Conflicts from './Conflicts.svelte'
   import GoalForm from './GoalForm.svelte'
   import Modal from './Modal.svelte'
   import OpForm from './OpForm.svelte'
@@ -21,6 +22,8 @@
   <GoalForm goal={m.goal} />
 {:else if m?.type === 'saving'}
   <SavingForm goal={m.goal} withdraw={m.withdraw} />
+{:else if m?.type === 'conflicts'}
+  <Conflicts />
 {:else if m?.type === 'confirm'}
   <Modal title={m.title} width={480} onclose={() => (app.modal = null)}>
     <p class="text">{m.text}</p>
