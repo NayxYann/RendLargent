@@ -7,6 +7,23 @@ fichier.
 
 ## [Non publié]
 
+## [0.0.5] — 2026-12-23 · Groupes d'onglets et réglages
+
+### Ajouté
+
+- Plusieurs onglets dans une même fenêtre détachée : glissez un onglet sur ceux
+  d'une autre fenêtre, un repère montre où il se posera. On peut aussi le reposer à
+  l'endroit voulu dans la fenêtre principale, ou passer par le clic droit.
+- « Remettre avec les autres » ramène tous les onglets de la fenêtre d'un seul coup.
+  La croix de la fenêtre fait la même chose.
+- `Ctrl 1` à `4` change d'onglet aussi dans une fenêtre détachée.
+
+### Modifié
+
+- Réglages : un menu à gauche et une page par sujet (profils, affichage, catégories,
+  partage, données et sauvegardes, mises à jour, raccourcis clavier, remise à zéro).
+  Une pastille signale un problème de partage ou une mise à jour disponible.
+
 ## [0.0.4] — 2026-12-23 · Onglets et envois
 
 ### Ajouté

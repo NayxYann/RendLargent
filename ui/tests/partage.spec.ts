@@ -51,6 +51,7 @@ test('Alex crée son budget puis le partage', async () => {
   })
   await expect(verdict(alex)).toHaveText(eur('Camille doit 600,00 € à Alex'))
   await button(alex, 'Réglages').click()
+  await button(alex, 'Partage').click()
   await button(alex, 'Partager ce budget').click()
   await expect(alex.locator('code')).toHaveText(/^\w{4}-\w{4}-\w{4}-\w{4}$/)
 })
@@ -139,6 +140,7 @@ test('ouvrir une session', async () => {
 
 test('arrêter le partage garde les données', async () => {
   await button(alex, 'Réglages').click()
+  await button(alex, 'Partage').click()
   await expect(alex.getByText('celui de Camille')).toBeVisible()
   await button(alex, 'Arrêter le partage').click()
   await alex.getByRole('dialog').getByRole('button', { name: 'Arrêter le partage' }).click()

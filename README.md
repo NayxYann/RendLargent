@@ -45,14 +45,14 @@ Pour essayer avec un budget fictif, sans toucher au tien :
 Dans `%APPDATA%\RendLargent` : `budget.db`, et le dossier `sauvegardes` (une
 copie par jour d'utilisation, les 14 dernières). Le fichier n'est pas chiffré :
 quelqu'un qui a accès à ta session Windows peut le lire. Pense à enregistrer une
-sauvegarde sur un autre support (Réglages › Sauvegarder dans un fichier).
+sauvegarde sur un autre support (Réglages › Données et sauvegardes).
 
 ## Partager entre deux ordinateurs
 
 1. Crée un dossier dans iCloud Drive (ou OneDrive) et partage-le avec l'autre
    personne, avec le droit de modifier. Demande à Windows de le garder toujours sur
    l'appareil.
-2. Premier ordinateur : Réglages › Partage entre deux ordinateurs › Partager ce
+2. Premier ordinateur : Réglages › Partage › Partager ce
    budget. Choisis ce dossier et note le code.
 3. Second ordinateur : installe RendLargent, « Rejoindre un budget partagé », même
    dossier, même code.

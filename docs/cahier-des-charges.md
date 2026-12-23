@@ -143,9 +143,14 @@ Choix faits là où le cahier des charges laissait la place.
 
 ## Onglets et fenêtres
 
-- Un onglet est à un seul endroit : dans la barre, ou dans sa fenêtre. La fenêtre
-  principale en garde toujours un. Fermer une fenêtre détachée y range son onglet ;
-  fermer la principale ferme l'application.
+- Un onglet est à un seul endroit : dans la fenêtre principale ou dans une fenêtre
+  détachée, qui peut en réunir plusieurs. La principale en garde toujours un.
+- Glisser un onglet hors de la barre ouvre une fenêtre ; le glisser sur les onglets
+  d'une autre fenêtre l'y dépose à l'endroit visé. Une fenêtre cachée derrière une
+  autre ne reçoit rien.
+- « Remettre avec les autres » et la croix d'une fenêtre détachée ramènent tout le
+  groupe : chaque onglet retrouve sa place. Une fenêtre vidée se ferme.
+- Fermer la principale ferme l'application ; les groupes reviennent au démarrage.
 - Chaque fenêtre a son mois. Une modification se voit aussitôt dans les autres.
 - L'ordre et les fenêtres appartiennent à l'ordinateur : ni partagés, ni sauvegardés.
 

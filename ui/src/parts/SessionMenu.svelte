@@ -22,7 +22,7 @@
   {#if open}
     <div class="menu">
       <p><Avatar person={me} size={38} /><b>{name(me)}</b></p>
-      <button type="button" onclick={() => { open = false; show('reglages') }}>Profil et mot de passe</button>
+      <button type="button" onclick={() => { open = false; show('reglages', { section: 'profils' }) }}>Profil et mot de passe</button>
       <button type="button" onclick={() => { open = false; swap() }}>Passer à {other.name}</button>
       <button type="button" onclick={() => { open = false; leave() }}>Fermer la session</button>
     </div>

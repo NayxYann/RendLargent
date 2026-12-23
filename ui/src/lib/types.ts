@@ -121,6 +121,8 @@ export interface Goal {
   archived: boolean
   used: boolean
 }
+export type TabId = 'couple' | 'perso' | 'ensemble' | 'epargne'
+
 export interface Boot {
   version: string
   today: string
@@ -130,7 +132,8 @@ export interface Boot {
   /** Personne connectée ; null : session fermée. */
   session: number | null
   share: Share | null
-  layout: { tabs: ('couple' | 'perso' | 'ensemble' | 'epargne')[]; detached: ('couple' | 'perso' | 'ensemble' | 'epargne')[] }
+  /** Ordre des onglets ; `windows` : ceux des fenêtres détachées (« 1 » à « 3 »). */
+  layout: { tabs: TabId[]; windows: Record<string, TabId[]> }
   /** Prochaine action à annuler, à rétablir. */
   undo: string | null
   redo: string | null
