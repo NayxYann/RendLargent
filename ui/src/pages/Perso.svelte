@@ -1,6 +1,6 @@
 <script lang="ts">
   import { euros, monthName, of } from '../lib/format'
-  import { app, hidden, isMe, name } from '../lib/state.svelte'
+  import { app, hidden, isMe, name, show } from '../lib/state.svelte'
   import Amount from '../parts/Amount.svelte'
   import Avatar from '../parts/Avatar.svelte'
   import Band from '../parts/Band.svelte'
@@ -115,7 +115,7 @@
           <section class="card">
             <h2>Épargne du mois</h2>
             <p class="top">{euros(p.saved)} mis de côté. Après épargne, il reste <b class="num">{euros(p.rest - p.saved)}</b>.</p>
-            <button type="button" class="link small" onclick={() => (app.page = 'epargne')}>Voir les objectifs</button>
+            <button type="button" class="link small" onclick={() => show('epargne', { month: app.month })}>Voir les objectifs</button>
           </section>
         {/if}
       </div>

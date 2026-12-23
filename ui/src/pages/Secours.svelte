@@ -2,7 +2,7 @@
   // La base est illisible : rien n'est effacé, on propose de revenir en arrière.
   import { api, inApp, native } from '../lib/api'
   import { longDate } from '../lib/format'
-  import { app, guard, reload } from '../lib/state.svelte'
+  import { app, ask, guard, reload } from '../lib/state.svelte'
   import type { BackupFile } from '../lib/types'
   let backups = $state<BackupFile[]>([])
   $effect(() => { guard(async () => { backups = await api<BackupFile[]>('backups') }) })
@@ -19,7 +19,7 @@
     {:else}<p class="muted">Aucune copie automatique n'a été trouvée.</p>{/each}
     <div class="row wrap">
       {#if inApp}<button type="button" class="btn main" onclick={() => guard(async () => { if (await native<boolean>('backup_restore')) await back() })}>Choisir un fichier de sauvegarde</button>{/if}
-      <button type="button" class="btn danger" onclick={() => guard(async () => { await api('reset'); await back() })}>Repartir de zéro</button>
+      <button type="button" class="btn danger" onclick={() => ask('Repartir de zéro ?', 'Le fichier abîmé est conservé à côté. Vous retrouverez le premier écran.', [{ label: 'Repartir de zéro', look: 'danger', run: () => guard(async () => { await api('reset', { confirm: 'tout effacer' }); await back() }) }])}>Repartir de zéro</button>
     </div>
     <p class="muted small">Si vous repartez de zéro, le fichier abîmé est conservé à côté, dans le dossier des données.</p>
   </section>

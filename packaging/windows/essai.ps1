@@ -53,6 +53,33 @@ Check (@(Get-Process rendlargent).Count -eq 1) 'une seule fenêtre à la fois'
 
 Close-App
 Check (@(Get-ChildItem "$data\sauvegardes\auto-*.rendlargent").Count -eq 1) 'copie du jour'
+
+# L'application installée, pilotée comme par un utilisateur. La porte de débogage
+# de WebView2 est ouverte par une stratégie de cette machine d'essai : le
+# programme livré, lui, ne sait pas l'ouvrir.
+$policy = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+function Screen($step) {
+  $closed = Count 'fermeture'
+  # Les processus d'affichage du lancement précédent s'arrêtent un peu après.
+  Wait-For { -not (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -match 'rendlargent') } 'affichage précédent arrêté' 60
+  New-Item $policy -Force | Out-Null
+  Set-ItemProperty $policy 'rendlargent.exe' '--remote-debugging-port=9333'
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+  Start-Process $exe
+  node ui/tests/windows.mjs $step
+  $ok = $LASTEXITCODE -eq 0
+  Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+  Remove-Item $policy -Recurse
+  if (-not $ok) {
+    if (Test-Path $log) { Get-Content $log }
+    Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -notmatch '--type=' | ForEach-Object { Write-Host $_.CommandLine }
+    throw "ÉCHEC : parcours $step"
+  }
+  Wait-For { -not (Running) } "parcours $step : toutes les fenêtres sont fermées" 30
+  Check ((Count 'fermeture') -gt $closed) "parcours $step : fermeture propre"
+}
+Screen 'premier'
+Screen 'retour'
 $hash = (Get-FileHash "$data\budget.db").Hash
 
 Install 'mise à jour par-dessus'

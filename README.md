@@ -57,6 +57,9 @@ sauvegarde sur un autre support (Réglages › Sauvegarder dans un fichier).
 3. Second ordinateur : installe RendLargent, « Rejoindre un budget partagé », même
    dossier, même code.
 
+Tes saisies partent quand tu cliques sur « Envoyer » et à la fermeture ; celles de
+l'autre arrivent toutes seules.
+
 Ne mets jamais `budget.db` lui-même dans un dossier synchronisé.
 
 ## Raccourcis
@@ -64,6 +67,7 @@ Ne mets jamais `budget.db` lui-même dans un dossier synchronisé.
 | Touche | Action |
 |---|---|
 | `Ctrl Z` / `Ctrl Y` | annuler / rétablir |
+| `Ctrl S` | envoyer au dossier partagé |
 | `Ctrl N` | ajouter une dépense |
 | `Ctrl F` | rechercher dans tous les mois |
 | `Alt ←` / `Alt →` | mois précédent / suivant |

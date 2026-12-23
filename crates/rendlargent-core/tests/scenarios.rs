@@ -793,7 +793,7 @@ fn base_abimee_recuperable() {
 #[test]
 fn remise_a_zero_avec_filet() {
     let (mut a, m) = App::example("2026-12-22");
-    a.run("reset", json!({}));
+    a.run("reset", json!({ "confirm": "tout effacer" }));
     assert_eq!(a.month(&m)["ops"], json!([]));
     let list = a.run("backups", json!({}));
     let b = list

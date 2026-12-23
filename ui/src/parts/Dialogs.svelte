@@ -4,6 +4,7 @@
   import GoalForm from './GoalForm.svelte'
   import Modal from './Modal.svelte'
   import OpForm from './OpForm.svelte'
+  import ResetForm from './ResetForm.svelte'
   import SavingForm from './SavingForm.svelte'
   import TransferForm from './TransferForm.svelte'
 
@@ -24,6 +25,8 @@
   <SavingForm goal={m.goal} withdraw={m.withdraw} />
 {:else if m?.type === 'conflicts'}
   <Conflicts />
+{:else if m?.type === 'reset'}
+  <ResetForm />
 {:else if m?.type === 'confirm'}
   <Modal title={m.title} width={480} onclose={() => (app.modal = null)}>
     <p class="text">{m.text}</p>

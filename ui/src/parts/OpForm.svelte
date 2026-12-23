@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { euros, input, lastDay, monthName, of } from '../lib/format'
-  import { app, categoriesOf, familyOf, fieldsOf, guard, name, reload, toast, write } from '../lib/state.svelte'
+  import { app, categoriesOf, familyOf, fieldsOf, focus, guard, name, reload, toast, write } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import type { Category, Kind, Op } from '../lib/types'
   import Field from './Field.svelte'
@@ -96,8 +96,7 @@
       </Field>
       <Field label="Catégorie" error={errors.categoryId}>
         {#if creating}
-          <!-- svelte-ignore a11y_autofocus -->
-          <input class="input" autofocus maxlength="40" placeholder="Nom de la nouvelle catégorie" aria-invalid={!!errors.categoryId} bind:value={newName} />
+          <input class="input" {@attach focus} maxlength="40" placeholder="Nom de la nouvelle catégorie" aria-invalid={!!errors.categoryId} bind:value={newName} />
           <button type="button" class="link small" onclick={() => (creating = false)}>Choisir dans la liste</button>
         {:else}
           <select class="input" aria-invalid={!!errors.categoryId} value={f.categoryId}

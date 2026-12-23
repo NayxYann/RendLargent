@@ -82,10 +82,6 @@
     ask('Restaurer une sauvegarde ?', warning, [{ label: 'Choisir le fichier', run: () => guard(async () => { if (await native<boolean>('backup_restore')) await afterRestore() }) }])
   const restoreLocal = (b: BackupFile) =>
     ask(`Revenir au ${longDate(b.date)} ?`, warning, [{ label: 'Restaurer', run: () => guard(async () => { await api('restore_local', { name: b.name }); await afterRestore() }) }])
-  const reset = () =>
-    ask('Tout effacer ?', 'Tous les mois, catégories et objectifs seront effacés et vous repartirez de zéro. Une copie de sécurité est faite juste avant.', [
-      { label: 'Tout effacer', look: 'danger', run: () => guard(async () => { await api('reset'); app.month = ''; await reload() }) },
-    ])
   const uninstall = () =>
     ask('Désinstaller RendLargent ?', "« Garder mes données » : votre budget reste sur l'ordinateur et sera retrouvé si vous réinstallez.\n\n« Tout supprimer » : le budget et toutes ses sauvegardes automatiques sont effacés définitivement. Exportez d'abord une sauvegarde si vous avez un doute.", [
       { label: 'Garder mes données', look: 'main', run: () => guard(() => native('uninstall', { full: false })) },
@@ -122,7 +118,8 @@
         <Segmented label="Thème" value={s.theme} onchange={(v) => set({ theme: v })} options={[{ value: 'systeme', label: 'Comme Windows' }, { value: 'clair', label: 'Clair' }, { value: 'sombre', label: 'Sombre' }]} /></div>
       <Toggle checked={s.overview} onchange={(v) => set({ overview: v })} label="Onglet Vue d'ensemble" />
       <Toggle checked={s.savings} onchange={(v) => set({ savings: v })} label="Onglet Épargne" hint="Le désactiver masque les objectifs sans les effacer." />
-      <p class="muted small">Raccourcis : Ctrl + Z annule, Ctrl + Y rétablit, Ctrl + N ajoute une dépense, Ctrl + F recherche, Alt + flèches change de mois, Ctrl + 1 à 4 change d'onglet.</p>
+      <p class="muted small">Raccourcis : Ctrl + Z annule, Ctrl + Y rétablit, Ctrl + N ajoute une dépense, Ctrl + F recherche, Alt + flèches change de mois, Ctrl + 1 à 4 change d'onglet, Ctrl + S envoie au dossier partagé.</p>
+      <p class="muted small">Les onglets se déplacent à la souris. Tirez-en un hors de la barre, ou faites un clic droit dessus, pour l'ouvrir dans sa propre fenêtre.</p>
     </section>
 
     <section class="card stack">
@@ -185,9 +182,10 @@
       </section>
 
       <section class="card stack">
-        <h2>Repartir de zéro ou désinstaller</h2>
+        <h2>Réinitialiser ou désinstaller</h2>
+        <p class="muted small">Réinitialiser remet RendLargent comme au premier jour, après une confirmation écrite.</p>
         <div class="row wrap">
-          <button type="button" class="btn danger" onclick={reset}>Tout effacer</button>
+          <button type="button" class="btn danger" onclick={() => (app.modal = { type: 'reset' })}>Réinitialiser…</button>
           <button type="button" class="btn danger" disabled={!removable} onclick={uninstall}>Désinstaller RendLargent</button>
         </div>
       </section>

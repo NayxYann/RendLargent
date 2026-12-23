@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { listen } from '@tauri-apps/api/event'
   import { inApp, native } from './lib/api'
-  import { app, checkUpdate, dismiss, guard, hidden, installUpdate, reload, replay, type Page } from './lib/state.svelte'
+  import { app, arrive, ask, checkUpdate, dismiss, guard, hidden, installUpdate, reload, replay, send, show } from './lib/state.svelte'
+  import { attach, on, onChanged, onShow, solo } from './lib/windows'
   import { colorOf } from './lib/people'
   import Dialogs from './parts/Dialogs.svelte'
   import Icon from './parts/Icon.svelte'
-  import type { IconName } from './lib/icons'
+  import SaveState from './parts/SaveState.svelte'
+  import Tabs, { type Tab } from './parts/Tabs.svelte'
   import Accueil from './pages/Accueil.svelte'
   import Couple from './pages/Couple.svelte'
   import Ensemble from './pages/Ensemble.svelte'
@@ -19,14 +20,28 @@
   import Secours from './pages/Secours.svelte'
 
   const s = $derived(app.boot?.settings)
-  const tabs = $derived(
-    ([
-      { id: 'couple', label: 'Budget couple', icon: 'two', color: 'couple' },
-      { id: 'perso', label: 'Budget personnel', icon: 'person', color: 'perso' },
-      ...(s?.overview ? [{ id: 'ensemble', label: "Vue d'ensemble", icon: 'view', color: 'ensemble' }] : []),
-      ...(s?.savings ? [{ id: 'epargne', label: 'Épargne', icon: 'savings', color: 'epargne' }] : []),
-    ] as { id: Page; label: string; icon: IconName; color: string }[]),
-  )
+  const all: Record<string, Tab> = {
+    couple: { id: 'couple', label: 'Budget couple', icon: 'two', color: 'couple' },
+    perso: { id: 'perso', label: 'Budget personnel', icon: 'person', color: 'perso' },
+    ensemble: { id: 'ensemble', label: "Vue d'ensemble", icon: 'view', color: 'ensemble' },
+    epargne: { id: 'epargne', label: 'Épargne', icon: 'savings', color: 'epargne' },
+  }
+  /** Onglets de cette fenêtre, dans l'ordre choisi. */
+  const tabs = $derived.by(() => {
+    if (solo) return [all[solo]]
+    const l = app.boot?.layout
+    const shown = (l?.tabs ?? []).filter((t) => (t !== 'ensemble' || s?.overview) && (t !== 'epargne' || s?.savings))
+    const here = shown.filter((t) => !l?.detached.includes(t))
+    return (here.length ? here : shown).map((t) => all[t])
+  })
+  // Un onglet parti dans sa fenêtre laisse la place à son voisin.
+  $effect(() => {
+    if (!solo && app.boot && app.view && tabs.length && app.page in all && !tabs.some((t) => t.id === app.page)) app.page = tabs[0].id
+  })
+  // Une page désactivée dans les réglages n'a plus de fenêtre à elle.
+  $effect(() => {
+    if (solo && s && ((solo === 'ensemble' && !s.overview) || (solo === 'epargne' && !s.savings))) guard(() => attach(solo!, app.boot!.layout))
+  })
   const accent = $derived(tabs.find((t) => t.id === app.page)?.color ?? 'neutre')
 
   let systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
@@ -56,20 +71,31 @@
     reload()
       .then(() => {
         if (inApp) native('ready')
+        if (solo) return
         if (app.boot?.settings?.autoUpdate && app.boot.settings.ready) checkUpdate()
       })
       .catch((e) => (app.fatal = String(e?.message ?? e)))
     // Fenêtre restée ouverte plusieurs jours : le nouveau mois se prépare au retour.
     const onFocus = () => { if (app.boot && !app.boot.broken && !app.modal) guard(reload) }
     window.addEventListener('focus', onFocus)
-    const off = inApp ? listen<number>('update-progress', (e) => (app.update.progress = e.payload)) : null
-    // Des saisies viennent d'arriver de l'autre ordinateur.
-    const offShared = inApp ? listen('shared', () => guard(reload)) : null
+    const offs = [
+      on<number>('update-progress', (p) => (app.update.progress = p)),
+      // Saisies arrivées de l'autre ordinateur, ou faites dans une autre fenêtre.
+      on('shared', () => guard(reload)),
+      onChanged(() => guard(reload)),
+      onShow(arrive),
+      on<string>('close-blocked', (why) => {
+        if (solo) return
+        ask("Vos dernières modifications n'ont pas été envoyées", `${why}\n\nElles sont bien enregistrées sur cet ordinateur et partiront au prochain démarrage. L'autre ordinateur ne les verra pas d'ici là.`, [
+          { label: 'Réessayer', look: 'main', run: () => native('close_app', { force: false }) },
+          { label: 'Fermer quand même', look: 'danger', run: () => native('close_app', { force: true }) },
+        ])
+      }),
+    ]
     return () => {
       mq.removeEventListener('change', onTheme)
       window.removeEventListener('focus', onFocus)
-      off?.then((f) => f())
-      offShared?.then((f) => f())
+      offs.forEach((f) => f())
     }
   })
 
@@ -82,9 +108,10 @@
       e.preventDefault()
       return void replay(k === 'y' || e.shiftKey ? 'redo' : 'undo')
     }
-    const tab = tabs[+k - 1]
+    const tab = solo ? undefined : tabs[+k - 1]
     if (tab) { e.preventDefault(); app.page = tab.id }
-    else if (k === 'f') { e.preventDefault(); app.page = 'recherche' }
+    else if (k === 's') { e.preventDefault(); send() }
+    else if (k === 'f') { e.preventDefault(); show('recherche') }
     else if (k === 'n' && app.view?.exists && !app.view.closed) {
       e.preventDefault()
       const perso = app.page === 'perso'
@@ -98,6 +125,8 @@
 
 {#if app.fatal}
   <div class="empty"><h2>RendLargent n'a pas pu démarrer</h2><p>{app.fatal}</p></div>
+{:else if solo && app.boot && (app.boot.broken || app.boot.session === null || !s?.ready)}
+  <div class="closed"><Icon name="lock" size={30} /><p>Session fermée. Ouvrez-la dans la fenêtre principale.</p></div>
 {:else if app.boot?.broken}
   <Secours />
 {:else if app.boot?.session === null}
@@ -107,25 +136,22 @@
 {:else if app.boot && app.view}
   <div class="shell" style:--accent="var(--{accent})">
     <nav aria-label="Onglets">
-      <span class="brand">RendLargent</span>
-      <div class="tabs">
-        {#each tabs as t, i (t.id)}
-          <button type="button" class={['tab', { big: i < 2 }]} aria-current={app.page === t.id ? 'page' : undefined} style:--tab="var(--{t.color})" style:--tint="var(--{t.color}-soft)" onclick={() => (app.page = t.id)}>
-            <Icon name={t.icon} />{t.label}
-          </button>
-        {/each}
-      </div>
+      {#if !solo}<button type="button" class="brand" title="Ouvrir la page du projet sur GitHub" onclick={() => guard(() => native('open_project'))}>RendLargent</button>{/if}
+      <Tabs {tabs} />
       <span class="grow"></span>
-      {#if app.update.status === 'disponible'}<button type="button" class="btn small" onclick={installUpdate}>Mettre à jour vers {app.update.version}</button>
+      {#if !solo && app.update.status === 'disponible'}<button type="button" class="btn small" onclick={installUpdate}>Mettre à jour vers {app.update.version}</button>
       {:else if app.update.status === 'telechargement'}<span class="small muted">Mise à jour : {Math.round(app.update.progress * 100)} %</span>{/if}
-      {#if app.boot.share?.conflicts.length}<button type="button" class="btn small" onclick={() => (app.modal = { type: 'conflicts' })}><Icon name="alert" size={16} />À vérifier : {app.boot.share.conflicts.length}</button>{/if}
-      {#if app.boot.share?.error}<button type="button" class="tool alert" title="Partage : {app.boot.share.error}" aria-label="Problème de partage" onclick={() => (app.page = 'reglages')}><Icon name="alert" size={20} /></button>{/if}
+      {#if !solo && app.boot.share?.conflicts.length}<button type="button" class="btn small" onclick={() => (app.modal = { type: 'conflicts' })}><Icon name="alert" size={16} />À vérifier : {app.boot.share.conflicts.length}</button>{/if}
+      {#if app.boot.share?.error}<button type="button" class="tool alert" title="Partage : {app.boot.share.error}" aria-label="Problème de partage" onclick={() => show('reglages')}><Icon name="alert" size={20} /></button>{/if}
+      <SaveState />
       <button type="button" class="tool" disabled={!app.boot.undo} title={app.boot.undo ? `Annuler : ${app.boot.undo} (Ctrl + Z)` : 'Rien à annuler'} aria-label="Annuler la dernière action" onclick={() => replay('undo')}><Icon name="undo" size={20} /></button>
       <button type="button" class="tool" disabled={!app.boot.redo} title={app.boot.redo ? `Rétablir : ${app.boot.redo} (Ctrl + Y)` : 'Rien à rétablir'} aria-label="Rétablir l'action annulée" onclick={() => replay('redo')}><Icon name="redo" size={20} /></button>
+      {#if !solo}
       <span class="sep"></span>
       <button type="button" class="tool" aria-current={app.page === 'recherche' ? 'page' : undefined} title="Rechercher (Ctrl + F)" aria-label="Rechercher" onclick={() => (app.page = 'recherche')}><Icon name="search" size={20} /></button>
       <button type="button" class="tool" aria-current={app.page === 'reglages' ? 'page' : undefined} title="Réglages" aria-label="Réglages" onclick={() => (app.page = 'reglages')}><Icon name="settings" size={20} /></button>
       <SessionMenu />
+      {/if}
     </nav>
     <div class="view" bind:this={view}>
       {#if app.page === 'couple'}<Couple />
@@ -151,23 +177,20 @@
 </div>
 
 <style>
-  .shell { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .shell { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   nav { display: flex; align-items: flex-end; gap: 6px; padding: 10px 18px 0; background: var(--card); }
-  .brand { align-self: center; padding: 0 12px 8px 10px; font-family: var(--display); font-weight: 750; font-size: 18px; letter-spacing: -0.02em; }
-  .tabs { display: flex; align-items: flex-end; gap: 5px; }
-  .tab { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border: 0; border-radius: 12px 12px 0 0; background: var(--tint); font-weight: 600; font-size: 14.5px; white-space: nowrap; }
-  .tab.big { height: 46px; padding: 0 22px; font-size: 16px; font-weight: 650; }
-  .tab:hover { filter: brightness(0.96); }
-  .tab[aria-current] { background: var(--tab); color: #fff; filter: none; }
-  .tab:focus-visible { outline-offset: -4px; }
-  .tab[aria-current]:focus-visible { outline-color: #fff; }
+  .closed { height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--couple); color: #fff; }
+  .brand { align-self: center; border: 0; background: none; padding: 4px 12px 12px 10px; font-family: var(--display); font-weight: 750; font-size: 18px; letter-spacing: -0.02em; }
   .tool { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 6px; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
   .tool.alert { color: var(--warn); }
   .tool:disabled { opacity: 0.35; }
   .sep { align-self: center; width: 1px; height: 22px; margin-bottom: 6px; background: var(--line); }
   .tool:hover:not(:disabled), .tool[aria-current] { background: var(--soft); color: var(--ink); }
   nav .btn { margin-bottom: 9px; }
-  @media (max-width: 1060px) { .brand { display: none; } .tab { padding: 0 12px; } .tab.big { padding: 0 15px; } }
+  .brand:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .tool, nav .btn { flex: none; }
+  @media (max-width: 1180px) { .brand { display: none; } }
+  @media (max-width: 1060px) { nav { padding: 10px 10px 0; gap: 3px; } .tool { width: 34px; } }
   .view { overflow: auto; }
   .view :global(main) { display: grid; gap: 18px; max-width: 1360px; margin: 0 auto; padding: 20px 28px 40px; }
   .toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 50; display: grid; gap: 8px; width: min(520px, calc(100vw - 40px)); pointer-events: none; }

@@ -46,6 +46,9 @@ struct Action {
     changes: Vec<Change>,
 }
 
+/// À recopier pour tout effacer, comme on recopie le nom d'un dépôt.
+pub const RESET_WORDS: &str = "tout effacer";
+
 /// Actions annulables gardées, jusqu'à la fermeture de l'application.
 const MAX_UNDO: usize = 200;
 
@@ -95,6 +98,22 @@ struct ShareArg {
     person: u8,
     password: String,
     name: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ResetArg {
+    confirm: String,
+    /// Effacer aussi les copies automatiques.
+    backups: bool,
+    /// Vider aussi le dossier partagé.
+    folder: bool,
+}
+
+#[derive(Deserialize)]
+struct LayoutArg {
+    tabs: Vec<String>,
+    detached: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +182,8 @@ impl Engine {
         }
         e.today_month();
         e.start_session();
+        // Ce qu'un arrêt brutal avait empêché d'envoyer part maintenant.
+        e.sync.send = e.sync_unsent();
         e
     }
 
@@ -232,6 +253,25 @@ impl Engine {
         )
     }
 
+    /// Onglets qui ont leur propre fenêtre.
+    pub fn detached(&self) -> Vec<String> {
+        self.device.detached.clone()
+    }
+
+    /// Détache ou range un onglet. Renvoie s'il est détaché : la fenêtre
+    /// principale garde toujours le dernier.
+    pub fn set_detached(&mut self, page: &str, on: bool) -> Result<bool> {
+        let mut list = self.device.detached.clone();
+        list.retain(|p| p != page);
+        if on && list.len() + 1 < sync::TABS.len() {
+            list.push(page.into());
+        }
+        let order = self.device.tabs.clone();
+        self.device.set_layout(&order, &list);
+        self.device.save(&self.dir)?;
+        Ok(self.device.detached.iter().any(|p| p == page))
+    }
+
     /// Dossier choisi par l'utilisateur, pour créer ou rejoindre un partage.
     pub fn set_picked(&mut self, folder: PathBuf) {
         self.picked = Some(folder);
@@ -248,10 +288,16 @@ impl Engine {
     /// Commence le mois en cours s'il ne l'est pas (récurrences comprises).
     pub(crate) fn today_month(&mut self) {
         let m = Month::of(self.today());
-        if let Ok(s) = &mut self.store
-            && let Err(e) = s.record(true, |s| s.create_month(m))
-        {
-            log::error!("mois {m} non créé : {e}");
+        let Ok(s) = &mut self.store else { return };
+        match s.record(true, |s| s.create_month(m)) {
+            Ok((_, changes)) if !changes.is_empty() => {
+                // Un seul envoi, au début du mois : les deux ordinateurs
+                // s'accordent sur ce qui a été reconduit.
+                self.sync_prepared();
+                self.sync_send();
+            }
+            Ok(_) => {}
+            Err(e) => log::error!("mois {m} non créé : {e}"),
         }
     }
 
@@ -342,20 +388,43 @@ impl Engine {
         Ok(())
     }
 
-    /// Tout effacer, après une copie de sécurité.
-    fn reset(&mut self) -> Result<()> {
-        let (backups, stamp) = (self.backups(), self.stamp());
-        if self.device.link.is_some() {
-            return Err(Error::refused(
-                "Arrêtez d'abord le partage sur cet ordinateur.",
+    /// Remise à neuf : budget, profils, mots de passe, réglages, onglets, lien
+    /// avec le partage. Une copie de sécurité est faite, sauf demande contraire.
+    fn reset(&mut self, x: ResetArg) -> Result<()> {
+        if self.store.is_ok() {
+            self.store()?;
+        }
+        if crate::store::fold(&x.confirm) != RESET_WORDS {
+            return Err(Error::field(
+                "confirm",
+                format!("Écrivez « {RESET_WORDS} » pour confirmer."),
             ));
         }
+        let (backups, stamp) = (self.backups(), self.stamp());
+        if self.store.is_ok() && !x.backups {
+            backup::safety_copy(self.db()?, &backups, &stamp)?;
+        }
+        if let Some(link) = self.device.link.take() {
+            if x.folder {
+                sync::wipe_folder(&link)?;
+            } else {
+                sync::remove_own_file(&link, &self.device.id);
+            }
+        }
         if self.store.is_ok() {
-            backup::safety_copy(self.store()?, &backups, &stamp)?;
             // Ferme la connexion avant de retirer le fichier (obligatoire sous Windows).
             self.store = Err("remise à zéro".into());
             std::fs::remove_file(paths::database(&self.dir))?;
         }
+        if x.backups {
+            for b in backup::list(&backups) {
+                std::fs::remove_file(backups.join(b.name))?;
+            }
+        }
+        self.device = Device::default();
+        self.device.save(&self.dir)?;
+        self.sync = sync::State::default();
+        self.picked = None;
         self.forget_actions();
         self.set_aside()?;
         self.today_month();
@@ -373,6 +442,9 @@ impl Engine {
         let mut v = common;
         let hidden = self.hidden().unwrap_or_default();
         let share = self.share_view();
+        let mut device = self.device.clone();
+        device.set_layout(&self.device.tabs, &self.device.detached);
+        v["layout"] = json!({ "tabs": device.tabs, "detached": device.detached });
         match &self.store {
             Ok(s) => {
                 let mut people = s.people()?;
@@ -395,7 +467,8 @@ impl Engine {
         Ok(v)
     }
 
-    fn share_view(&self) -> Value {
+    fn share_view(&mut self) -> Value {
+        let unsent = self.sync_unsent();
         let Some(link) = &self.device.link else {
             return Value::Null;
         };
@@ -405,6 +478,9 @@ impl Engine {
             "person": link.person,
             "name": self.device.name,
             "last": self.sync.last,
+            "unsent": unsent,
+            "sending": self.sync.send,
+            "sentAt": self.device.sent_at,
             "error": self.sync.error,
             "warning": self.sync.warning,
             "peers": self.device.peers,
@@ -447,7 +523,14 @@ impl Engine {
                 return Ok(Value::Null);
             }
             "reset" => {
-                self.reset()?;
+                self.reset(args(a)?)?;
+                return Ok(Value::Null);
+            }
+            // Ordre des onglets et fenêtres séparées, propres à cet ordinateur.
+            "layout" => {
+                let x: LayoutArg = args(a)?;
+                self.device.set_layout(&x.tabs, &x.detached);
+                self.device.save(&self.dir)?;
                 return Ok(Value::Null);
             }
             _ => {}
@@ -504,6 +587,9 @@ impl Engine {
             Ok(done)
         })?;
         if !changes.is_empty() {
+            if auto {
+                self.sync_prepared();
+            }
             self.redo.clear();
             self.undo.push(Action {
                 label,
@@ -597,9 +683,10 @@ impl Engine {
     }
 
     fn set_guard(&mut self, person: u8, guard: (bool, String, String)) -> Result<()> {
-        self.db()?
-            .record(false, |s| s.set_guard(person, &guard))
-            .map(|_| ())
+        self.db()?.record(false, |s| s.set_guard(person, &guard))?;
+        // Rendre son budget privé doit le retirer du dossier tout de suite.
+        self.sync_send();
+        Ok(())
     }
 
     // --- Partage --------------------------------------------------------------
@@ -629,7 +716,11 @@ impl Engine {
                 let link = sync::create(&picked(self)?, self.me()?)?;
                 self.sync = sync::State::default();
                 self.device.link = Some(link);
+                self.device.sent_stamp.clear();
+                self.device.sent_at.clear();
                 self.device.save(&self.dir)?;
+                // Sans ce premier envoi, personne ne peut rejoindre.
+                self.sync_send();
                 Ok(Value::Null)
             }
             // Le code est-il bon, et qui trouve-t-on de l'autre côté ?
@@ -674,6 +765,10 @@ impl Engine {
                 self.today_month();
                 Ok(Value::Null)
             }
+            "share_send" => {
+                self.sync_send();
+                Ok(Value::Null)
+            }
             "share_stop" => {
                 if let Some(link) = self.device.link.take() {
                     sync::remove_own_file(&link, &self.device.id);
@@ -692,7 +787,7 @@ impl Engine {
                 }
                 self.device.name = name;
                 self.device.save(&self.dir)?;
-                self.sync.resend();
+                self.sync_send();
                 Ok(Value::Null)
             }
             // Modification croisée : garder ce qui l'est, ou prendre l'autre.
