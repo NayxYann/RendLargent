@@ -1,4 +1,5 @@
 import { api, ApiError, native, inApp } from './api'
+import { announce, showElsewhere, solo, type Go } from './windows'
 import type { Boot, Category, CategoryKind, Goal, HistoryRow, Kind, MonthView, Op, UpdateState } from './types'
 
 export type Page = 'couple' | 'perso' | 'ensemble' | 'epargne' | 'recherche' | 'reglages'
@@ -14,6 +15,7 @@ export type ModalState =
   | { type: 'goal'; goal?: Goal }
   | { type: 'saving'; goal: Goal; withdraw: boolean }
   | { type: 'conflicts' }
+  | { type: 'reset' }
   | { type: 'confirm'; title: string; text: string; actions: Action[] }
 
 interface Toast { id: number; text: string; bad: boolean; undo: boolean }
@@ -24,7 +26,7 @@ export const app = $state({
   view: null as MonthView | null,
   history: [] as HistoryRow[],
   goals: [] as Goal[],
-  page: 'couple' as Page,
+  page: (solo ?? 'couple') as Page,
   /** Sous-page des budgets : opérations du mois ou graphiques. */
   charts: false,
   /** Personne affichée dans le budget personnel. */
@@ -35,6 +37,8 @@ export const app = $state({
   toasts: [] as Toast[],
   update: { status: 'inconnu', version: '', notes: '', progress: 0, message: '' } as UpdateState,
   fatal: '',
+  /** Session à proposer sur l'écran « Qui êtes-vous ? ». */
+  wanted: 0,
 })
 
 let ticket = 0
@@ -58,6 +62,32 @@ export async function reload() {
   if (boot.people.every((p) => !p.hidden) && !app.boot?.session) app.scope = 0
   Object.assign(app, { boot, month, view, history, goals })
 }
+
+/** Va à une page, même si elle est dans une autre fenêtre. */
+export function show(page: Page, to: Go = {}) {
+  const detached = (app.boot?.layout.detached ?? []).includes(page as never)
+  if (page === app.page || (!solo && !detached)) arrive(page, to)
+  else guard(async () => showElsewhere(page, detached, to))
+}
+export function arrive(page: Page, to: Go = {}) {
+  app.page = page
+  if (to.who) app.who = to.who
+  if (to.month) {
+    app.charts = false
+    go(to.month)
+  }
+}
+
+/** Ctrl + S : envoie au dossier partagé, s'il y en a un. */
+export function send() {
+  const s = app.boot?.share
+  if (!s) return toast('Tout est déjà enregistré sur cet ordinateur.')
+  if (!s.unsent && !s.sending) return toast('Tout est déjà dans le dossier partagé.')
+  return act('share_send')
+}
+
+/** Place le curseur dans un champ qui vient d'apparaître. */
+export const focus = (n: HTMLElement) => n.focus()
 
 export async function go(month: string) {
   app.month = month
@@ -86,6 +116,7 @@ export async function guard<T>(f: () => Promise<T>): Promise<T | undefined> {
 /** Écrit, puis recharge. Lève `ApiError` si la saisie est refusée. */
 export async function write<T = void>(cmd: string, args: unknown = {}): Promise<T> {
   const r = await api<T>(cmd, args)
+  announce('changed')
   // Une nouvelle action : « Annuler » ne désignerait plus la bonne.
   app.toasts = app.toasts.filter((t) => !t.undo)
   await reload()

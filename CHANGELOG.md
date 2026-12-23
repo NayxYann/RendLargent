@@ -7,6 +7,32 @@ fichier.
 
 ## [Non publié]
 
+## [0.0.4] — 2026-12-23 · Onglets et envois
+
+### Ajouté
+
+- Onglets à ranger comme dans un navigateur : on les déplace à la souris, et on en
+  tire un hors de la barre pour l'ouvrir dans sa propre fenêtre (ou clic droit).
+  Deux pages, ou deux mois, côte à côte. L'ordre et les fenêtres sont retrouvés au
+  démarrage suivant.
+- Bouton « Envoyer » pour le partage entre deux ordinateurs : allumé seulement
+  quand des modifications attendent (`Ctrl S`).
+- « Réinitialiser » remet l'application à neuf, après une confirmation à recopier.
+  Au choix : effacer aussi les copies automatiques, vider aussi le dossier partagé.
+- « RendLargent », en haut à gauche, ouvre la page GitHub du projet.
+
+### Modifié
+
+- Le dossier partagé n'est plus réécrit à chaque saisie : l'envoi se fait au clic et
+  à la fermeture. Si le dossier est inaccessible au moment de fermer, l'application
+  prévient ; après un arrêt brutal, l'envoi se fait au démarrage suivant.
+- Le premier écran demande seulement les prénoms.
+- Interrupteurs verts et cochés quand ils sont activés, gris sinon.
+
+### Corrigé
+
+- Mot de passe : le curseur est déjà dans le champ, on tape directement.
+
 ## [0.0.3] — 2026-12-23 · À deux ordinateurs
 
 ### Ajouté

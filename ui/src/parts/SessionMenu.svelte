@@ -1,13 +1,14 @@
 <script lang="ts">
   import { api } from '../lib/api'
-  import { app, guard, name, reload } from '../lib/state.svelte'
+  import { app, guard, name, reload, show } from '../lib/state.svelte'
   import { of } from '../lib/format'
   import Avatar from './Avatar.svelte'
   let open = $state(false)
   const me = $derived(app.boot!.session!)
   const other = $derived(app.boot!.people.find((p) => p.id !== me)!)
-  const leave = () => guard(async () => { await api('logout'); await reload() })
+  const leave = () => guard(async () => { app.wanted = 0; await api('logout'); await reload() })
   const swap = () => guard(async () => {
+    app.wanted = other.id
     if (other.protected) await api('logout')
     else await api('login', { person: other.id })
     await reload()
@@ -21,7 +22,7 @@
   {#if open}
     <div class="menu">
       <p><Avatar person={me} size={38} /><b>{name(me)}</b></p>
-      <button type="button" onclick={() => { open = false; app.page = 'reglages' }}>Profil et mot de passe</button>
+      <button type="button" onclick={() => { open = false; show('reglages') }}>Profil et mot de passe</button>
       <button type="button" onclick={() => { open = false; swap() }}>Passer à {other.name}</button>
       <button type="button" onclick={() => { open = false; leave() }}>Fermer la session</button>
     </div>

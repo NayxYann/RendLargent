@@ -31,25 +31,33 @@ async function add(fields: { amount: string; name?: string; category: string; pa
   await expect(dialog()).toHaveCount(0)
 }
 
-test('premier démarrage', async () => {
-  await button('Continuer').click()
+/** Saisies de départ, directement au moteur. */
+async function enter(lines: { kind: string; category: string; amount: string; person: number }[]) {
+  await page.evaluate(async (lines) => {
+    const call = async (cmd: string, args: unknown = {}) => (await fetch(`/api/${cmd}`, { method: 'POST', body: JSON.stringify(args) })).json()
+    const { categories } = await call('boot')
+    for (const l of lines) {
+      const c = categories.find((c: { kind: string; name: string }) => c.kind === l.kind && c.name === l.category)
+      await call('op_save', { month: '2026-12', kind: l.kind, categoryId: c.id, amount: l.amount, date: '2026-12-01', person: l.person, recurring: true })
+    }
+    window.dispatchEvent(new Event('focus'))
+  }, lines)
+}
+
+test('premier démarrage : les prénoms, puis le budget', async () => {
+  await button('Commencer').click()
   await expect(page.getByText('Indiquez un prénom.')).toHaveCount(2)
   await page.getByLabel('Prénom de la personne 1').fill('Alex')
   await page.getByLabel('Prénom de la personne 2').fill('Camille')
-  await button('Continuer').click()
-
-  await expect(page.getByRole('heading', { name: 'Vos revenus de décembre 2026' })).toBeVisible()
-  await page.getByLabel('Montant : Salaire').nth(0).fill('2 000')
-  await page.getByLabel('Montant : Salaire').nth(1).fill('1500 euros')
-  await button('Continuer').click()
-  await expect(page.getByText('Montant illisible')).toBeVisible()
-  await page.getByLabel('Montant : Salaire').nth(1).fill('1500')
-  await button('Continuer').click()
-
-  await page.getByLabel('Montant : Loyer').fill('1360')
-  await page.getByLabel('Montant : Internet').fill('40')
-  await page.getByRole('radiogroup', { name: 'Payé par : Internet' }).getByRole('radio', { name: 'Camille' }).click()
-  await button('Terminer').click()
+  await button('Commencer').click()
+  await expect(verdict()).toHaveText("Aucune dépense commune pour l'instant")
+  await button("Ajouter un revenu pour Alex").click()
+  await add({ amount: '2 000', category: 'Salaire' })
+  await enter([
+    { kind: 'revenu', category: 'Salaire', amount: '1500', person: 2 },
+    { kind: 'commune', category: 'Loyer', amount: '1360', person: 1 },
+    { kind: 'commune', category: 'Internet', amount: '40', person: 2 },
+  ])
 })
 
 test("l'exemple du cahier des charges à l'écran", async () => {
@@ -214,6 +222,50 @@ test('recherche', async () => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Janvier 2027')
 })
 
+test('ranger les onglets et en détacher un', async () => {
+  const names = () => page.locator('nav .tab').allInnerTexts()
+  expect(await names()).toEqual(['Budget couple', 'Budget personnel', "Vue d'ensemble", 'Épargne'])
+  const drag = async (name: string, x: number, y: number) => {
+    const b = (await button(name).boundingBox())!
+    await page.mouse.move(b.x + 30, b.y + 20)
+    await page.mouse.down()
+    // Geste vif : le premier mouvement est déjà loin de l'onglet.
+    await page.mouse.move(b.x + 45, b.y + 90)
+    await page.mouse.move(x, y, { steps: 3 })
+    await page.mouse.up()
+  }
+  // L'épargne passe en premier, et y reste après un redémarrage de la fenêtre.
+  await drag('Épargne', 175, 40)
+  await expect.poll(names).toEqual(['Épargne', 'Budget couple', 'Budget personnel', "Vue d'ensemble"])
+  await page.reload()
+  await expect.poll(names).toEqual(['Épargne', 'Budget couple', 'Budget personnel', "Vue d'ensemble"])
+
+  // Tiré hors de la barre, le budget personnel s'ouvre dans sa fenêtre.
+  const popup = page.waitForEvent('popup')
+  await drag('Budget personnel', 600, 420)
+  const other = await popup
+  await expect.poll(names).toEqual(['Épargne', 'Budget couple', "Vue d'ensemble"])
+  await expect(other.locator('nav .tab')).toHaveText(['Budget personnel'])
+  await expect(other.locator('header .big')).toContainText('Alex, il vous reste')
+
+  // Une saisie dans l'une se voit aussitôt dans l'autre.
+  const before = await other.locator('header .big').innerText()
+  await button('Budget couple').click()
+  await page.getByRole('row', { name: /Loyer/ }).getByTitle('Cliquer pour modifier').click()
+  await page.getByLabel('Montant de Loyer').fill('1000')
+  await page.keyboard.press('Enter')
+  await expect(other.locator('header .big')).not.toHaveText(before)
+
+  // Et il revient avec les autres, à sa place.
+  await other.getByRole('button', { name: 'Remettre avec les autres' }).click()
+  await expect.poll(names).toEqual(['Épargne', 'Budget couple', 'Budget personnel', "Vue d'ensemble"])
+
+  // Au clic droit, pour qui préfère.
+  await button('Épargne').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Déplacer vers la droite' }).click()
+  await expect.poll(names).toEqual(['Budget couple', 'Épargne', 'Budget personnel', "Vue d'ensemble"])
+})
+
 test('réglages', async () => {
   await button('Réglages').click()
   await page.getByRole('textbox', { name: /^Personne 2/ }).fill('Alex')
@@ -232,7 +284,14 @@ test('réglages', async () => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sombre')
   await button('Supprimer Loyer').click()
   await expect(page.getByText(/déjà servi/).first()).toBeVisible()
-  await button('Tout effacer').click()
-  await dialog().getByRole('button', { name: 'Tout effacer' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'sombre')
+  // Réinitialiser demande de recopier la phrase.
+  await button('Réinitialiser…').click()
+  const erase = dialog().getByRole('button', { name: 'Tout effacer' })
+  await expect(erase).toBeDisabled()
+  await page.keyboard.type('tout effacé')
+  await expect(erase).toBeDisabled()
+  await dialog().getByRole('textbox').fill('Tout effacer')
+  await erase.click()
   await expect(page.getByRole('heading', { name: 'Qui partage ce budget ?' })).toBeVisible()
 })

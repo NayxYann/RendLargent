@@ -29,6 +29,10 @@ export interface Share {
   person: number
   name: string
   last: string
+  /** Des modifications d'ici ne sont pas encore dans le dossier. */
+  unsent: boolean
+  sending: boolean
+  sentAt: string
   error: string
   warning: string
   peers: { device: string; name: string; person: number; news: string }[]
@@ -126,6 +130,7 @@ export interface Boot {
   /** Personne connectée ; null : session fermée. */
   session: number | null
   share: Share | null
+  layout: { tabs: ('couple' | 'perso' | 'ensemble' | 'epargne')[]; detached: ('couple' | 'perso' | 'ensemble' | 'epargne')[] }
   /** Prochaine action à annuler, à rétablir. */
   undo: string | null
   redo: string | null

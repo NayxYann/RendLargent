@@ -9,6 +9,7 @@
 mod journal;
 mod uninstall;
 mod updater;
+mod windows;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -18,14 +19,14 @@ use std::time::Duration;
 use rendlargent_core::api::{ApiError, Engine};
 use rendlargent_core::{Error, backup, demo, paths, store::Store, sync};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 const PROJECT: &str = "https://github.com/NayxYann/RendLargent";
 
 pub struct App {
     engine: Mutex<Engine>,
-    /// Réveille le partage après une modification.
+    /// Réveille le partage : un envoi est demandé.
     wake: Mutex<Sender<()>>,
 }
 
@@ -41,18 +42,42 @@ impl App {
 
 type Answer<T> = Result<T, ApiError>;
 
+/// Commandes qui ne changent rien : inutile de rafraîchir les autres fenêtres.
+const READS: [&str; 8] = [
+    "boot",
+    "month",
+    "goals",
+    "history",
+    "search",
+    "backups",
+    "share_folder",
+    "share_look",
+];
+
 pub fn refused(message: impl Into<String>) -> ApiError {
     Error::refused(message).into()
 }
 
 #[tauri::command(async)]
-fn api(app: State<App>, cmd: String, args: Value) -> Answer<Value> {
-    let answer = app.engine().dispatch(&cmd, args);
-    app.wake();
+fn api(window: WebviewWindow, app: State<App>, cmd: String, args: Value) -> Answer<Value> {
+    let (answer, sending) = {
+        let mut engine = app.engine();
+        (engine.dispatch(&cmd, args), engine.sync_sending())
+    };
+    if sending {
+        app.wake();
+    }
+    if answer.is_ok() && !READS.contains(&cmd.as_str()) {
+        if cmd == "reset" {
+            windows::close_all_pages(window.app_handle());
+        }
+        windows::changed(window.app_handle(), window.label());
+    }
     answer
 }
 
-/// Partage : un passage toutes les dix secondes, et peu après chaque saisie.
+/// Partage : un passage toutes les dix secondes pour recevoir, et un aussitôt
+/// qu'un envoi est demandé. Lire le dossier ne sollicite pas iCloud.
 /// Dans son propre fil : iCloud peut mettre longtemps à livrer un fichier.
 fn share_in_background(app: AppHandle, wake: std::sync::mpsc::Receiver<()>) {
     std::thread::spawn(move || {
@@ -64,8 +89,7 @@ fn share_in_background(app: AppHandle, wake: std::sync::mpsc::Receiver<()>) {
             }
             match wake.recv_timeout(Duration::from_secs(10)) {
                 Ok(()) => {
-                    // Une rafale de saisies ne fait qu'un envoi.
-                    std::thread::sleep(Duration::from_millis(1200));
+                    std::thread::sleep(Duration::from_millis(200));
                     while wake.try_recv().is_ok() {}
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -105,8 +129,11 @@ fn pick_folder(app: AppHandle, state: State<App>) -> Answer<bool> {
 
 /// L'interface est affichée (repère du journal, lu par l'essai automatique).
 #[tauri::command]
-fn ready() {
-    log::info!("interface prête");
+fn ready(window: WebviewWindow) {
+    match window.label() {
+        "main" => log::info!("interface prête"),
+        page => log::info!("fenêtre prête : {page}"),
+    }
 }
 
 fn documents(app: &AppHandle) -> PathBuf {
@@ -178,6 +205,7 @@ fn backup_restore(app: AppHandle, state: State<App>) -> Answer<bool> {
     };
     state.engine().restore(&path)?;
     log::info!("sauvegarde restaurée");
+    windows::changed(&app, "");
     Ok(true)
 }
 
@@ -215,6 +243,7 @@ fn main() {
     }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(windows::on_event)
         .invoke_handler(tauri::generate_handler![
             api,
             ready,
@@ -224,6 +253,11 @@ fn main() {
             pick_folder,
             open_data_dir,
             open_project,
+            windows::tab_open,
+            windows::tab_close,
+            windows::tab_drop,
+            windows::tab_show,
+            windows::close_app,
             updater::update_check,
             updater::update_install,
             uninstall::can_uninstall,
@@ -244,6 +278,9 @@ fn main() {
             });
             share_in_background(app.handle().clone(), sleeper);
             app.manage(updater::Found::default());
+            app.manage(windows::Closing::default());
+            let detached = app.state::<App>().engine().detached();
+            windows::reopen(app.handle(), &detached);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -257,7 +294,9 @@ fn main() {
             if let Err(e) = state.engine().daily_backup(true) {
                 log::warn!("sauvegarde de fermeture impossible : {e}");
             }
-            state.engine().sync_farewell();
+            if let Err(e) = state.engine().sync_farewell() {
+                log::warn!("dernier envoi impossible : {e}");
+            }
             log::info!("fermeture");
         }
     });

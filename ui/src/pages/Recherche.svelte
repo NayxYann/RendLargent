@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api'
   import { cap, day, euros, monthName, plural, sum } from '../lib/format'
-  import { app, category, go, guard, name, type Page } from '../lib/state.svelte'
+  import { app, category, focus, guard, name, show } from '../lib/state.svelte'
   import type { Kind, Op } from '../lib/types'
   import Band from '../parts/Band.svelte'
   import Icon from '../parts/Icon.svelte'
@@ -26,18 +26,13 @@
     })
     return () => { live = false }
   })
-  function open(o: Op) {
-    app.page = (o.kind === 'personnelle' || o.kind === 'revenu_perso' ? 'perso' : 'couple') as Page
-    if (app.page === 'perso') app.who = o.person
-    app.charts = false
-    go(o.month)
-  }
+  const open = (o: Op) =>
+    o.kind === 'personnelle' || o.kind === 'revenu_perso' ? show('perso', { month: o.month, who: o.person }) : show('couple', { month: o.month })
 </script>
 
 <Band months={false} title="Retrouver une opération">
   <div class="fields">
-    <!-- svelte-ignore a11y_autofocus -->
-    <input class="input main" type="search" autofocus placeholder="Nom, catégorie, note ou montant" aria-label="Rechercher" bind:value={text} />
+    <input class="input main" type="search" {@attach focus} placeholder="Nom, catégorie, note ou montant" aria-label="Rechercher" bind:value={text} />
     <select class="input" aria-label="Type" bind:value={kind}><option value="">Tous les types</option>{#each Object.entries(kinds) as [k, l] (k)}<option value={k}>{l}</option>{/each}</select>
     <select class="input" aria-label="Personne" bind:value={person}><option value={0}>Les deux personnes</option><option value={1}>{name(1)}</option><option value={2}>{name(2)}</option></select>
     <select class="input" aria-label="Depuis" bind:value={from}><option value="">Depuis le début</option>{#each months as m (m)}<option value={m}>Depuis {monthName(m)}</option>{/each}</select>

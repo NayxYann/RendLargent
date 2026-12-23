@@ -52,9 +52,9 @@
     {#if share.error}<p class="note warn" role="status"><Icon name="alert" /><span>{share.error} Vous pouvez continuer à saisir : tout partira dès que ce sera réglé.</span></p>
     {:else if share.warning}<p class="note"><Icon name="info" /><span>{share.warning}</span></p>{/if}
     <ul>
-      <li><span class="grow"><b>{share.name}</b> <span class="muted">cet ordinateur, celui de {name(share.person)}</span></span><span class="small muted">{share.last ? `à jour ${ago(share.last, today)}` : 'en préparation'}</span></li>
+      <li><span class="grow"><b>{share.name}</b> <span class="muted">cet ordinateur, celui de {name(share.person)}</span></span><span class="small muted">{share.sentAt ? `envoyé ${ago(share.sentAt, today)}` : 'premier envoi en cours'}</span></li>
       {#each share.peers as p (p.device)}
-        <li><span class="grow"><b>{p.name}</b> <span class="muted">celui de {name(p.person)}</span></span><span class="small muted">nouvelles {ago(p.news, today)}</span></li>
+        <li><span class="grow"><b>{p.name}</b> <span class="muted">celui de {name(p.person)}</span></span><span class="small muted">envoyé {ago(p.news, today)}</span></li>
       {/each}
     </ul>
     {#if !share.peers.length}
@@ -67,6 +67,7 @@
         </ol>
       </div>
     {/if}
+    <p class="small">Vos saisies partent quand vous cliquez sur « Envoyer », en haut, et à la fermeture de RendLargent. Celles de l'autre arrivent toutes seules.</p>
     <div class="row wrap">
       {#if showCode}<code class="num">{share.code}</code><button type="button" class="btn small" onclick={copy}>Copier</button><button type="button" class="link small" onclick={() => (showCode = false)}>Masquer</button>
       {:else}<button type="button" class="btn small" onclick={() => (showCode = true)}>Afficher le code du partage</button>{/if}

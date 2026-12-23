@@ -120,6 +120,13 @@ Choix faits là où le cahier des charges laissait la place.
 - Chaque ordinateur n'écrit que **son** fichier : l'état complet de ce qu'il
   partage, compressé puis chiffré (XChaCha20-Poly1305, clé tirée d'un code de 80
   bits par Argon2id). Un fichier incomplet ou abîmé est ignoré, puis relu.
+- **Envoi à la demande** : au clic sur « Envoyer » et à la fermeture, jamais à chaque
+  saisie, pour ne pas solliciter iCloud sans arrêt. Chaque saisie reste enregistrée
+  aussitôt sur l'ordinateur. Partent d'eux-mêmes, une fois : le premier envoi, la
+  préparation d'un nouveau mois, un budget rendu privé et un changement de mot de
+  passe. La réception est automatique.
+- Fermer avec un dossier inaccessible : l'application prévient et laisse réessayer
+  ou fermer. Ce qui n'est pas parti l'est au démarrage suivant.
 - Fusion ligne par ligne : la modification la plus récente gagne, quel que soit
   l'ordre d'arrivée. Une ligne modifiée des deux côtés sans que l'un ait vu l'autre
   est signalée à celui qui le constate, avec les deux versions.
@@ -133,6 +140,21 @@ Choix faits là où le cahier des charges laissait la place.
   de catégories, eux, restent communs.
 - Les deux ordinateurs doivent avoir le même format de base ; sinon l'application
   demande la mise à jour.
+
+## Onglets et fenêtres
+
+- Un onglet est à un seul endroit : dans la barre, ou dans sa fenêtre. La fenêtre
+  principale en garde toujours un. Fermer une fenêtre détachée y range son onglet ;
+  fermer la principale ferme l'application.
+- Chaque fenêtre a son mois. Une modification se voit aussitôt dans les autres.
+- L'ordre et les fenêtres appartiennent à l'ordinateur : ni partagés, ni sauvegardés.
+
+## Premier démarrage et remise à neuf
+
+- Le premier écran ne demande que les prénoms, les couleurs et qui utilise
+  l'ordinateur.
+- Réinitialiser efface tout sur cet ordinateur après avoir recopié « tout effacer ».
+  Une copie de sécurité est gardée, sauf si l'on demande de l'effacer aussi.
 
 ## Technique
 

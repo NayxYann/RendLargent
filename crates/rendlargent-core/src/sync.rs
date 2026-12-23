@@ -79,7 +79,21 @@ pub struct Device {
     pub seen: BTreeMap<String, String>,
     pub peers: Vec<PeerInfo>,
     pub conflicts: Vec<Conflict>,
+    /// Dernière modification comprise dans notre dernier envoi, et son heure.
+    pub sent_stamp: String,
+    pub sent_at: String,
+    /// Mois préparés ici, et combien l'étaient au dernier envoi. Leurs lignes
+    /// gardent la date de celles qu'elles copient : la date ne suffit pas à voir
+    /// qu'elles sont nouvelles.
+    pub prepared: u64,
+    pub sent_prepared: u64,
+    /// Ordre des onglets, et ceux qui ont leur propre fenêtre.
+    pub tabs: Vec<String>,
+    pub detached: Vec<String>,
 }
+
+/// Onglets existants, dans leur ordre d'origine.
+pub const TABS: [&str; 4] = ["couple", "perso", "ensemble", "epargne"];
 
 impl Default for Device {
     fn default() -> Self {
@@ -93,11 +107,35 @@ impl Default for Device {
             seen: BTreeMap::new(),
             peers: Vec::new(),
             conflicts: Vec::new(),
+            sent_stamp: String::new(),
+            sent_at: String::new(),
+            prepared: 0,
+            sent_prepared: 0,
+            tabs: Vec::new(),
+            detached: Vec::new(),
         }
     }
 }
 
 impl Device {
+    /// Ordre et fenêtres, sans doublon ni inconnu. La fenêtre principale garde
+    /// toujours au moins un onglet.
+    pub fn set_layout(&mut self, order: &[String], detached: &[String]) {
+        let mut tabs: Vec<String> = Vec::new();
+        for t in order.iter().map(String::as_str).chain(TABS) {
+            if TABS.contains(&t) && !tabs.iter().any(|x| x == t) {
+                tabs.push(t.into());
+            }
+        }
+        self.detached = tabs
+            .iter()
+            .filter(|t| detached.contains(t))
+            .take(TABS.len() - 1)
+            .cloned()
+            .collect();
+        self.tabs = tabs;
+    }
+
     fn path(dir: &Path) -> PathBuf {
         dir.join("appareil.json")
     }
@@ -253,6 +291,19 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Vide le dossier de tout ce que RendLargent y a mis, et de rien d'autre.
+pub fn wipe_folder(link: &Link) -> Result<()> {
+    for entry in fs::read_dir(&link.folder)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == HOUSEHOLD_FILE
+            || (name.starts_with(PREFIX) && name.ends_with(&format!(".{EXTENSION}")))
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn remove_own_file(link: &Link, device: &str) {
     let _ = fs::remove_file(link.file(device));
 }
@@ -260,7 +311,15 @@ pub fn remove_own_file(link: &Link, device: &str) {
 // --- Lecture des autres ordinateurs -----------------------------------------
 
 /// Notre fichier, prêt à être écrit.
-type Parcel = (PathBuf, Vec<u8>);
+struct Parcel {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    /// Dernière modification qu'il contient.
+    stamp: String,
+    prepared: u64,
+    at: String,
+}
+
 type Marks = HashMap<PathBuf, (Option<SystemTime>, u64)>;
 
 /// Ce qu'il faut pour lire le dossier sans bloquer l'application.
@@ -440,6 +499,26 @@ impl Privacy {
     }
 }
 
+/// Une ligne partageable a-t-elle été modifiée ici depuis cette date ?
+fn unsent(conn: &Connection, device: &str, since: &str) -> Result<bool> {
+    let privacy = Privacy::read(conn, None)?;
+    for t in TABLES {
+        let mut st = conn.prepare_cached(&format!(
+            "SELECT {} FROM {} WHERE stamp > ?1 AND substr(stamp, -8) = ?2",
+            t.json_sql(""),
+            t.name
+        ))?;
+        let mut rows = st.query([since, device])?;
+        while let Some(r) = rows.next()? {
+            let row: Value = serde_json::from_str(&r.get::<_, String>(0)?)?;
+            if !privacy.covers(t.name, &row) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Toutes les lignes d'une table : clé → (contenu, date).
 fn rows_of(conn: &Connection, t: &journal::Table) -> Result<HashMap<String, (String, String)>> {
     let mut st = conn.prepare(&format!(
@@ -487,16 +566,23 @@ fn pack(link: &Link, s: &Snapshot) -> Result<Vec<u8>> {
 
 // --- Fusion -------------------------------------------------------------------
 
-/// Fusionne ce qu'un autre ordinateur connaît. Renvoie vrai si quelque chose a
-/// changé ici.
-fn merge(store: &mut Store, device: &mut Device, person: u8, peer: &Peer) -> Result<bool> {
+struct Merged {
+    /// Quelque chose a changé ici.
+    changed: bool,
+    /// Une ligne reçue a été corrigée : l'autre ordinateur doit l'apprendre.
+    corrected: bool,
+}
+
+/// Fusionne ce qu'un autre ordinateur connaît.
+fn merge(store: &mut Store, device: &mut Device, person: u8, peer: &Peer) -> Result<Merged> {
     let peer = &peer.0;
     let mut seen = device.seen.clone();
     let mut conflicts = Vec::new();
-    let (changed, clock) = store.quietly(|store| {
+    let (changed, corrected, clock) = store.quietly(|store| {
         let conn = &store.conn;
         let months: Vec<String> = store.months()?.into_iter().map(|m| m.id).collect();
         let mut changed = false;
+        let mut corrected = false;
         let mut clock = store.clock().to_string();
         for t in TABLES {
             // Relue à chaque table : les personnes, fusionnées en premier,
@@ -530,6 +616,7 @@ fn merge(store: &mut Store, device: &mut Device, person: u8, peer: &Peer) -> Res
                         // l'arrêt de la récurrence : on la retire partout.
                         clock = store.next_stamp(&clock);
                         t.write(conn, &deleted(json)?, &clock)?;
+                        corrected = true;
                     } else {
                         t.write(conn, &detached(conn, t.name, &row, json)?, stamp)?;
                     }
@@ -569,7 +656,7 @@ fn merge(store: &mut Store, device: &mut Device, person: u8, peer: &Peer) -> Res
             }
         }
         forget_private(conn, person)?;
-        Ok((changed, clock))
+        Ok((changed, corrected, clock))
     })?;
     store.set_clock(clock);
     device.seen = seen;
@@ -579,7 +666,7 @@ fn merge(store: &mut Store, device: &mut Device, person: u8, peer: &Peer) -> Res
             .any(|n| n.table == c.table && n.key == c.key)
     });
     device.conflicts.extend(conflicts);
-    Ok(changed)
+    Ok(Merged { changed, corrected })
 }
 
 /// L'ordinateur d'où vient une modification.
@@ -710,38 +797,33 @@ pub(crate) fn name_of(json: &str) -> String {
 #[derive(Default)]
 pub struct State {
     marks: Marks,
-    /// Ce que contenait le dernier envoi.
-    sent: String,
-    sent_day: String,
+    /// Un envoi est demandé. Reste vrai tant qu'il n'a pas réussi.
+    pub send: bool,
     pub error: String,
     pub warning: String,
     /// Dernier passage réussi.
     pub last: String,
 }
 
-impl State {
-    /// Refaire l'envoi au prochain passage.
-    pub fn resend(&mut self) {
-        self.sent.clear();
-    }
-}
-
 fn guard(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Reçoit, fusionne, envoie. Renvoie vrai si l'écran doit être rafraîchi.
-/// Les lectures et écritures du dossier se font sans bloquer le moteur.
+/// Reçoit et fusionne ; envoie seulement si c'est demandé. Renvoie vrai si
+/// l'écran doit être rafraîchi. Le dossier est lu et écrit sans bloquer le
+/// moteur.
 pub fn cycle(engine: &Mutex<Engine>) -> bool {
     let Some(plan) = guard(engine).sync_plan() else {
         return false;
     };
     let result = fetch(&plan).and_then(|f| {
         let (changed, parcel) = guard(engine).sync_merge(f)?;
-        if let Some((path, bytes)) = parcel {
-            write_file(&path, &bytes)?;
-        }
-        Ok(changed)
+        let Some(p) = parcel else {
+            return Ok(changed);
+        };
+        write_file(&p.path, &p.bytes)?;
+        guard(engine).sync_sent(p)?;
+        Ok(true)
     });
     guard(engine).sync_done(result)
 }
@@ -763,7 +845,9 @@ impl Engine {
         let mut device = self.device.clone();
         let mut changed = false;
         for p in &f.peers {
-            changed |= merge(self.db()?, &mut device, link.person, p)?;
+            let m = merge(self.db()?, &mut device, link.person, p)?;
+            changed |= m.changed;
+            self.sync.send |= m.corrected;
             device.peers.retain(|i| i.device != p.0.device);
             device.peers.push(PeerInfo {
                 device: p.0.device.clone(),
@@ -785,23 +869,67 @@ impl Engine {
         if changed {
             self.today_month();
         }
-        Ok((changed || news, self.sync_parcel(&link)?))
+        let parcel = match self.sync.send {
+            true => Some(self.sync_parcel(&link)?),
+            false => None,
+        };
+        Ok((changed || news, parcel))
     }
 
-    fn sync_parcel(&mut self, link: &Link) -> Result<Option<Parcel>> {
+    fn sync_parcel(&mut self, link: &Link) -> Result<Parcel> {
         let device = self.device.clone();
-        // Toute modification, d'ici ou d'ailleurs, change l'une de ces dates.
-        let content = format!("{} {:?}", self.db()?.clock(), device.seen);
-        let now = self.now();
-        let path = link.file(&device.id);
-        // Un envoi par jour au moins, pour que l'autre voie que l'on est là.
-        if content == self.sync.sent && now.starts_with(&self.sync.sent_day) && path.exists() {
-            return Ok(None);
+        let at = self.now();
+        let store = self.db()?;
+        Ok(Parcel {
+            path: link.file(&device.id),
+            stamp: store.clock().to_string(),
+            prepared: device.prepared,
+            bytes: pack(link, &snapshot(store, &device, link, &at)?)?,
+            at,
+        })
+    }
+
+    fn sync_sent(&mut self, p: Parcel) -> Result<()> {
+        // Une saisie faite pendant l'écriture reste à envoyer.
+        self.device.sent_stamp = p.stamp;
+        self.device.sent_prepared = p.prepared;
+        self.device.sent_at = p.at;
+        self.sync.send = false;
+        self.device.save(self.dir())
+    }
+
+    /// Demande un envoi : fait au prochain passage, et retenté jusqu'à réussir.
+    pub fn sync_send(&mut self) {
+        self.sync.send = self.device.link.is_some();
+    }
+
+    pub fn sync_sending(&self) -> bool {
+        self.sync.send
+    }
+
+    /// Un mois vient d'être préparé sur cet ordinateur.
+    pub(crate) fn sync_prepared(&mut self) {
+        if self.device.link.is_some() {
+            self.device.prepared += 1;
+            if let Err(e) = self.device.save(self.dir()) {
+                log::warn!("appareil.json non enregistré : {e}");
+            }
         }
-        let bytes = pack(link, &snapshot(self.db()?, &device, link, &now)?)?;
-        self.sync.sent = content;
-        self.sync.sent_day = now[..10].into();
-        Ok(Some((path, bytes)))
+    }
+
+    /// Des modifications faites ici attendent-elles d'être envoyées ? Déduit
+    /// des lignes elles-mêmes : vrai aussi après un arrêt brutal.
+    pub fn sync_unsent(&mut self) -> bool {
+        if self.device.link.is_none() {
+            return false;
+        }
+        if self.device.prepared != self.device.sent_prepared {
+            return true;
+        }
+        let (id, sent) = (self.device.id.clone(), self.device.sent_stamp.clone());
+        self.db()
+            .and_then(|s| unsent(&s.conn, &id, &sent))
+            .unwrap_or(false)
     }
 
     fn sync_done(&mut self, result: Result<bool>) -> bool {
@@ -813,8 +941,6 @@ impl Engine {
             }
             Err(e) => {
                 self.sync.error = e.to_string();
-                // Notre fichier n'est peut-être pas parti : à refaire.
-                self.sync.sent.clear();
                 if before != self.sync.error {
                     log::warn!("partage : {e}");
                 }
@@ -823,18 +949,21 @@ impl Engine {
         }
     }
 
-    /// Dernier envoi avant la fermeture, sans rien lire.
-    pub fn sync_farewell(&mut self) {
-        if let Some(link) = self.device.link.clone()
-            && exists(&link.folder)
-        {
-            let r = self
-                .sync_parcel(&link)
-                .and_then(|p| p.map_or(Ok(()), |(path, bytes)| write_file(&path, &bytes)));
-            if let Err(e) = r {
-                log::warn!("dernier envoi impossible : {e}");
-            }
+    /// Avant la fermeture : envoie ce qui attend. Une erreur veut dire que les
+    /// modifications sont sur cet ordinateur, mais pas dans le dossier.
+    pub fn sync_farewell(&mut self) -> Result<()> {
+        let Some(link) = self.device.link.clone() else {
+            return Ok(());
+        };
+        if !self.sync.send && !self.sync_unsent() {
+            return Ok(());
         }
+        if !exists(&link.folder) {
+            return Err(Error::refused("Le dossier partagé est introuvable."));
+        }
+        let p = self.sync_parcel(&link)?;
+        write_file(&p.path, &p.bytes)?;
+        self.sync_sent(p)
     }
 
     /// Rejoint un partage : les données du dossier remplacent celles d'ici.
@@ -851,7 +980,11 @@ impl Engine {
         }
         device.link = Some(link);
         self.device = device;
-        self.sync = State::default();
+        // L'autre ordinateur nous voit dès maintenant.
+        self.sync = State {
+            send: true,
+            ..Default::default()
+        };
         self.device.save(self.dir())
     }
 }

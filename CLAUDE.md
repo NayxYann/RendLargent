@@ -18,7 +18,8 @@ français**. L'interface vouvoie, la documentation tutoie.
   (historique des modifications), `sync.rs` (partage par dossier), `secret.rs`
   (chiffrement), `backup.rs`, `api.rs` (porte
   d'entrée unique), `update.rs`, `demo.rs` (budget fictif).
-- `crates/rendlargent` : la fenêtre (fichiers, mises à jour, désinstallation).
+- `crates/rendlargent` : les fenêtres (`windows.rs` : principale et onglets
+  détachés), fichiers, mises à jour, désinstallation.
 - `ui/` : l'interface. **Elle ne calcule pas** le budget : elle affiche ce que le
   moteur renvoie. Types dans `ui/src/lib/types.ts`, reflet de `model.rs`.
 - `packaging/windows/` : installeur Inno Setup et son essai réel (`essai.ps1`).
@@ -38,7 +39,10 @@ français**. L'interface vouvoie, la documentation tutoie.
 - Le format de `sync.rs` est lu par une autre version de l'application, sur un autre
   ordinateur : changer le schéma ou `Snapshot` impose de réfléchir aux deux sens.
   `tests/partage.rs` simule plusieurs ordinateurs ; toute règle de fusion y a son cas.
-- Une nouvelle commande de lecture doit filtrer `hidden` (budget privé) dans `api.rs`.
+- Le dossier partagé n'est écrit que si `sync.send` est vrai. Une action automatique
+  qui crée des lignes doit appeler `sync_prepared`, sinon elle ne partirait jamais.
+- `ui/tests/windows.mjs` pilote l'application installée, sur Windows, dans la CI.
+- Une nouvelle commande de lecture s'ajoute à `READS` (`main.rs`) et doit filtrer `hidden` (budget privé) dans `api.rs`.
 - Jamais de `DELETE` sur une table du budget : `deleted = 1`. Un identifiant se crée
   avec `journal::new_id()`.
 - Jamais de données réelles dans le dépôt, il est public : captures avec `--demo`.

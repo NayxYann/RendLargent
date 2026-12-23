@@ -54,8 +54,25 @@ impl Pc {
         self.run("month", json!({ "month": m }))
     }
 
+    /// Reçoit, et envoie s'il y a quelque chose à envoyer.
     fn sync(&self) -> bool {
+        let mut e = self.e.lock().unwrap();
+        if e.sync_unsent() {
+            e.sync_send();
+        }
+        drop(e);
         sync::cycle(&self.e)
+    }
+
+    /// Un passage ordinaire, en arrière-plan : reçoit seulement.
+    fn listen(&self) -> bool {
+        sync::cycle(&self.e)
+    }
+
+    /// Notre fichier dans le dossier : contenu exact.
+    fn parcel(&self, folder: &Path) -> Vec<u8> {
+        let id = rendlargent_core::sync::Device::load(self.dir.path()).id;
+        std::fs::read(folder.join(format!("pc-{id}.rendlargent-partage"))).unwrap()
     }
 
     fn cat(&self, kind: &str, name: &str) -> Value {
@@ -116,6 +133,24 @@ impl Pc {
         }
         out.sort();
         out
+    }
+
+    /// Mêmes données des deux côtés ; sinon, seulement les lignes en désaccord.
+    fn same(&self, other: &Pc, what: &str) {
+        let (a, b) = (self.dump(), other.dump());
+        let only = |x: &[String], y: &[String]| {
+            x.iter()
+                .filter(|l| !y.contains(l))
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            a == b,
+            "{what}\n  ici : {:#?}\n  là-bas : {:#?}",
+            only(&a, &b),
+            only(&b, &a)
+        );
     }
 
     /// Budget complet : profils, exemple du cahier des charges.
@@ -197,7 +232,7 @@ fn rejoindre_et_echanger() {
         json!({ "month": M, "from": 2, "amount": "500", "date": "2026-12-22" }),
     );
     settle(&[&a, &b]);
-    assert_eq!(a.dump(), b.dump());
+    a.same(&b, "contenus différents");
     // 1 505 € au total, part de Camille 645 €, payé 75 €, viré 500 €.
     assert_eq!(a.month(M)["couple"]["remaining"], 7000);
     assert_eq!(a.boot()["share"]["peers"][0]["person"], 2);
@@ -241,7 +276,7 @@ fn la_meme_ligne_modifiee_des_deux_cotes() {
     who.run("share_swap", json!({ "id": c["id"] }));
     settle(&[&a, &b]);
     assert_eq!(a.find(M, "Loyer").unwrap()["amount"], 137000);
-    assert_eq!(a.dump(), b.dump());
+    a.same(&b, "contenus différents");
 }
 
 #[test]
@@ -288,7 +323,7 @@ fn le_nouveau_mois_prepare_des_deux_cotes() {
         );
         assert_eq!(p.boot()["share"]["conflicts"], json!([]));
     }
-    assert_eq!(a.dump(), b.dump());
+    a.same(&b, "contenus différents");
 }
 
 #[test]
@@ -304,7 +339,7 @@ fn une_recurrence_arretee_ne_revient_pas_par_l_autre() {
         assert!(p.find("2027-01", "Internet").is_none());
         assert!(p.find(M, "Internet").is_none());
     }
-    assert_eq!(a.dump(), b.dump());
+    a.same(&b, "contenus différents");
 }
 
 #[test]
@@ -351,7 +386,7 @@ fn budget_personnel_prive() {
     a.run("private", json!({ "value": false }));
     settle(&[&a, &b]);
     assert_eq!(b.month(M)["personal"], a.month(M)["personal"]);
-    assert_eq!(a.dump(), b.dump());
+    a.same(&b, "contenus différents");
     drop(f);
 }
 
@@ -451,7 +486,7 @@ fn restaurer_une_sauvegarde_vaut_pour_les_deux() {
         assert_eq!(p.month(M)["ops"], before["ops"]);
         assert_eq!(p.month(M)["couple"], before["couple"]);
     }
-    assert_eq!(a.dump(), b.dump());
+    a.same(&b, "contenus différents");
 }
 
 #[test]
@@ -709,8 +744,8 @@ fn convergence_au_hasard() {
             });
         }
         settle(&[&pcs[0], &pcs[1], &pcs[2]]);
-        assert_eq!(pcs[0].dump(), pcs[1].dump(), "tour {round}");
-        assert_eq!(pcs[1].dump(), pcs[2].dump(), "tour {round}");
+        pcs[0].same(&pcs[1], &format!("tour {round}"));
+        pcs[1].same(&pcs[2], &format!("tour {round}"));
         assert_eq!(
             pcs[0].run("history", json!({})),
             pcs[1].run("history", json!({}))
@@ -727,4 +762,209 @@ fn convergence_au_hasard() {
         let twice: i64 = c.query_row("SELECT count(*) FROM (SELECT 1 FROM ops WHERE deleted = 0 AND series_id IS NOT NULL GROUP BY series_id, month HAVING count(*) > 1)", [], |r| r.get(0)).unwrap();
         assert_eq!(twice, 0);
     }
+}
+
+#[test]
+fn rien_ne_part_sans_le_demander() {
+    let (a, b, f) = pair("2026-12-22");
+    settle(&[&a, &b]);
+    let before = a.parcel(f.path());
+    assert_eq!(a.boot()["share"]["unsent"], false);
+    // Dix saisies, vingt passages : le fichier n'est pas touché.
+    for i in 0..10 {
+        a.op(M, "commune", "Gaz", 1, &format!("{i}"), false);
+        a.listen();
+        a.listen();
+    }
+    assert_eq!(a.parcel(f.path()), before, "aucun envoi");
+    assert_eq!(a.boot()["share"]["unsent"], true);
+    b.listen();
+    assert!(b.find(M, "Gaz").is_none());
+    // Un clic, un seul envoi.
+    a.run("share_send", json!({}));
+    assert_eq!(a.boot()["share"]["sending"], true);
+    assert!(a.listen(), "l'écran est rafraîchi");
+    let share = a.boot()["share"].clone();
+    assert_eq!(
+        (&share["unsent"], &share["sending"]),
+        (&json!(false), &json!(false))
+    );
+    let sent = a.parcel(f.path());
+    assert_ne!(sent, before);
+    a.listen();
+    assert_eq!(a.parcel(f.path()), sent, "pas de second envoi");
+    b.listen();
+    assert!(b.find(M, "Gaz").is_some());
+    // Recevoir n'est pas une modification à envoyer.
+    assert_eq!(b.boot()["share"]["unsent"], false);
+}
+
+#[test]
+fn fermer_envoie_ce_qui_reste() {
+    let (a, b, f) = pair("2026-12-22");
+    settle(&[&a, &b]);
+    let before = a.parcel(f.path());
+    a.e.lock().unwrap().sync_farewell().unwrap();
+    assert_eq!(
+        a.parcel(f.path()),
+        before,
+        "rien à envoyer : rien n'est écrit"
+    );
+    a.op(M, "commune", "Gaz", 1, "70", false);
+    // Dossier absent : la fermeture prévient, et rien n'est perdu.
+    let away = f.path().with_extension("ailleurs");
+    std::fs::rename(f.path(), &away).unwrap();
+    assert!(a.e.lock().unwrap().sync_farewell().is_err());
+    assert_eq!(a.boot()["share"]["unsent"], true);
+    std::fs::rename(&away, f.path()).unwrap();
+    a.e.lock().unwrap().sync_farewell().unwrap();
+    b.listen();
+    assert!(b.find(M, "Gaz").is_some());
+    // Arrêt brutal : l'envoi se fait au démarrage suivant.
+    a.op(M, "commune", "Eau", 1, "35", false);
+    let a = a.reopen("2026-12-23");
+    assert_eq!(a.boot()["share"]["sending"], true);
+    a.listen();
+    b.listen();
+    assert!(b.find(M, "Eau").is_some());
+    assert_eq!(a.boot()["share"]["unsent"], false);
+}
+
+#[test]
+fn le_budget_prive_quitte_le_dossier_aussitot() {
+    let (a, b, _f) = pair("2026-12-22");
+    settle(&[&a, &b]);
+    a.run("private", json!({ "value": true }));
+    a.listen();
+    b.listen();
+    assert!(b.find(M, "Danse").is_none());
+    // Une saisie privée n'a rien à envoyer.
+    a.op(M, "personnelle", "Danse", 1, "12", false);
+    assert_eq!(a.boot()["share"]["unsent"], false);
+}
+
+#[test]
+fn remise_a_neuf_avec_partage() {
+    let (a, b, f) = pair("2026-12-22");
+    a.run(
+        "layout",
+        json!({ "tabs": ["epargne", "couple"], "detached": ["perso"] }),
+    );
+    assert!(a.fails("reset", json!({ "confirm": "oui" })).fields["confirm"].is_string());
+    assert!(
+        a.find(M, "Loyer").is_some(),
+        "rien n'est effacé sans la phrase"
+    );
+    a.run("reset", json!({ "confirm": " Tout Effacer " }));
+    let boot = a.boot();
+    assert_eq!(
+        (&boot["share"], &boot["settings"]["ready"]),
+        (&Value::Null, &json!(false))
+    );
+    assert_eq!(
+        boot["layout"],
+        json!({ "tabs": ["couple", "perso", "ensemble", "epargne"], "detached": [] })
+    );
+    assert_eq!(boot["people"][0]["name"], "Personne 1");
+    assert_eq!(
+        a.run("backups", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|b| b["kind"] == "avant")
+            .count(),
+        1
+    );
+    // L'autre ordinateur garde tout, et l'on peut encore le rejoindre.
+    settle(&[&b]);
+    assert_eq!(b.month(M)["couple"]["remaining"], 56000);
+    let code = b.boot()["share"]["code"].as_str().unwrap().to_string();
+    a.join(f.path(), &code, 1);
+    assert_eq!(a.month(M)["couple"]["remaining"], 56000);
+    // En vidant aussi le dossier et les copies, il ne reste rien nulle part.
+    std::fs::write(f.path().join("photo.jpg"), b"x").unwrap();
+    a.run(
+        "reset",
+        json!({ "confirm": "tout effacer", "backups": true, "folder": true }),
+    );
+    assert_eq!(a.run("backups", json!({})), json!([]));
+    let left: Vec<String> = std::fs::read_dir(f.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into())
+        .collect();
+    assert_eq!(
+        left,
+        ["photo.jpg"],
+        "les autres fichiers du dossier ne sont pas touchés"
+    );
+    a.run("people", json!({ "people": [{ "name": "Alex", "color": "bleu" }, { "name": "Camille", "color": "orange" }] }));
+    a.share(f.path());
+}
+
+#[test]
+fn disposition_des_onglets() {
+    let a = Pc::example("2026-12-22");
+    let set = |t: Value, d: Value| {
+        a.run("layout", json!({ "tabs": t, "detached": d }));
+        a.boot()["layout"].clone()
+    };
+    assert_eq!(
+        set(
+            json!(["epargne", "perso", "epargne", "pirate"]),
+            json!(["perso"])
+        ),
+        json!({ "tabs": ["epargne", "perso", "couple", "ensemble"], "detached": ["perso"] })
+    );
+    // La fenêtre principale garde toujours un onglet.
+    let all = json!(["couple", "perso", "ensemble", "epargne"]);
+    assert_eq!(
+        set(all.clone(), all.clone())["detached"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let a = a.reopen("2026-12-23");
+    assert_eq!(a.boot()["layout"]["tabs"], all, "retrouvée au démarrage");
+}
+
+#[test]
+fn commencer_un_mois_est_une_modification() {
+    let (a, b, _f) = pair("2026-12-22");
+    settle(&[&a, &b]);
+    a.run("month_create", json!({ "month": "2027-01" }));
+    assert_eq!(a.boot()["share"]["unsent"], true);
+    a.run("share_send", json!({}));
+    a.listen();
+    b.listen();
+    assert_eq!(b.month("2027-01")["ops"].as_array().unwrap().len(), 6);
+    assert_eq!(a.boot()["share"]["unsent"], false);
+}
+
+/// Sans aucun clic : au changement de mois, les deux ordinateurs s'accordent
+/// d'eux-mêmes, puis se taisent.
+#[test]
+fn le_changement_de_mois_se_regle_seul() {
+    let (a, b, f) = pair("2026-12-22");
+    let net = a.find(M, "Internet").unwrap()["id"].clone();
+    a.run("op_delete", json!({ "id": net, "mode": "suite" }));
+    a.run("share_send", json!({}));
+    a.listen();
+    let (a, b) = (a.reopen("2027-01-02"), b.reopen("2027-01-02"));
+    for _ in 0..4 {
+        b.listen();
+        a.listen();
+    }
+    a.same(&b, "après le changement de mois");
+    let (x, y) = (a.parcel(f.path()), b.parcel(f.path()));
+    for _ in 0..5 {
+        a.listen();
+        b.listen();
+    }
+    assert_eq!(
+        (a.parcel(f.path()), b.parcel(f.path())),
+        (x, y),
+        "plus aucun envoi"
+    );
 }

@@ -53,6 +53,20 @@ Check (@(Get-Process rendlargent).Count -eq 1) 'une seule fenêtre à la fois'
 
 Close-App
 Check (@(Get-ChildItem "$data\sauvegardes\auto-*.rendlargent").Count -eq 1) 'copie du jour'
+
+# L'application installée, pilotée comme par un utilisateur.
+function Screen($step) {
+  $closed = Count 'fermeture'
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+  Start-Process $exe
+  Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+  node ui/tests/windows.mjs $step
+  if ($LASTEXITCODE -ne 0) { if (Test-Path $log) { Get-Content $log }; throw "ÉCHEC : parcours $step" }
+  Wait-For { -not (Running) } "parcours $step : toutes les fenêtres sont fermées" 30
+  Check ((Count 'fermeture') -gt $closed) "parcours $step : fermeture propre"
+}
+Screen 'premier'
+Screen 'retour'
 $hash = (Get-FileHash "$data\budget.db").Hash
 
 Install 'mise à jour par-dessus'

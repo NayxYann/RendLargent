@@ -1,12 +1,16 @@
 <script lang="ts">
   // « Qui êtes-vous ? » : au démarrage si un mot de passe existe, ou après « Changer de session ».
+  import { tick } from 'svelte'
   import { api } from '../lib/api'
-  import { app, fieldsOf, reload } from '../lib/state.svelte'
+  import { app, fieldsOf, focus, reload } from '../lib/state.svelte'
   import Avatar from '../parts/Avatar.svelte'
   import Field from '../parts/Field.svelte'
 
-  let who = $state(0)
+  // La personne attendue est déjà choisie : il ne reste qu'à taper le mot de passe.
+  const likely = app.wanted || app.boot!.settings.me
+  let who = $state(app.boot!.people.find((p) => p.id === likely)?.protected ? likely : 0)
   let password = $state('')
+  let field = $state<HTMLInputElement>()
   let error = $state('')
   let forgot = $state(false)
   let busy = $state(false)
@@ -18,12 +22,14 @@
     password = error = ''
     forgot = false
     if (!people.find((p) => p.id === id)?.protected) enter()
+    else tick().then(() => field?.focus())
   }
   async function enter() {
     if (busy) return
     busy = true
     try {
       await api(forgot ? 'recover' : 'login', { person: who, password })
+      app.wanted = 0
       await reload()
     } catch (e) {
       const f = fieldsOf(e)
@@ -47,8 +53,7 @@
       <form class="card" onsubmit={(e) => { e.preventDefault(); enter() }}>
         {#key `${who}${forgot}`}
           <Field label={forgot ? 'Code de secours' : `Mot de passe de ${person.name}`} {error} hint={forgot ? 'Donné quand le mot de passe a été créé. Il le supprimera.' : ''}>
-            <!-- svelte-ignore a11y_autofocus -->
-            <input class="input" type={forgot ? 'text' : 'password'} autocomplete="off" autofocus aria-invalid={!!error} bind:value={password} />
+            <input class="input" type={forgot ? 'text' : 'password'} autocomplete="off" bind:this={field} {@attach focus} aria-invalid={!!error} bind:value={password} />
           </Field>
         {/key}
         <div class="row">
