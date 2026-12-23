@@ -1,6 +1,6 @@
 <script lang="ts">
   import { day, euros, longDate, monthName, ofMonth, sum } from '../lib/format'
-  import { act, app, ask, guard, name, toast, write } from '../lib/state.svelte'
+  import { act, app, ask, guard, hidden, name, toast, write } from '../lib/state.svelte'
   import type { Goal, Saving } from '../lib/types'
   import TimeChart from '../charts/TimeChart.svelte'
   import Band from '../parts/Band.svelte'
@@ -89,7 +89,7 @@
       <section class="card">
         <div class="head"><h2>Mis de côté chaque mois</h2></div>
         <TimeChart kind="barres" months={rows.map((r) => r.month)} current={app.month} height={200}
-          series={[1, 2].map((p) => ({ name: name(p), color: `var(--p${p})`, values: rows.map((r) => r.personal[p - 1].saved) }))} />
+          series={[1, 2].filter((p) => !hidden(p)).map((p) => ({ name: name(p), color: `var(--p${p})`, values: rows.map((r) => r.personal[p - 1].saved) }))} />
       </section>
     </div>
   {/if}

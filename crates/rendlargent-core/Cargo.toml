@@ -9,7 +9,10 @@ publish = false
 description = "Cœur de RendLargent : calculs au centime, base locale, sauvegardes, mises à jour."
 
 [dependencies]
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
 dirs = "7"
+flate2 = "1.1.11"
 getrandom = "0.4.4"
 jiff = "1.1.1"
 log = "0.4"

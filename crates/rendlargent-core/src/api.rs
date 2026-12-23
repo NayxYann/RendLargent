@@ -8,11 +8,13 @@ use jiff::{ZonedDateTime, civil::Date};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::calc::Personal;
 use crate::journal::Change;
 use crate::model::*;
 use crate::month::Month;
 use crate::store::Store;
-use crate::{Error, Result, VERSION, backup, money, paths};
+use crate::sync::{self, Device};
+use crate::{Error, Result, VERSION, backup, money, paths, secret};
 
 /// Erreur telle que l'interface la reçoit.
 #[derive(Clone, Debug, Serialize)]
@@ -49,6 +51,14 @@ const MAX_UNDO: usize = 200;
 
 pub struct Engine {
     dir: PathBuf,
+    pub(crate) device: Device,
+    pub(crate) sync: sync::State,
+    /// Personne connectée. `None` : écran « Qui êtes-vous ? ».
+    session: Option<u8>,
+    /// Mots de passe refusés d'affilée, et heure du dernier.
+    failures: (u32, Option<std::time::Instant>),
+    /// Dossier choisi dans la boîte de dialogue de Windows.
+    picked: Option<PathBuf>,
     /// `Err` : la base est illisible, l'interface propose une récupération.
     store: std::result::Result<Store, String>,
     /// Date imposée (essais et démonstration).
@@ -66,6 +76,25 @@ struct MonthArg {
 #[derive(Deserialize)]
 struct PeopleArg {
     people: [PersonInput; 2],
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SessionArg {
+    person: u8,
+    password: String,
+    new: String,
+    value: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ShareArg {
+    id: String,
+    code: String,
+    person: u8,
+    password: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -109,9 +138,20 @@ fn out<T: Serialize>(v: T) -> Result<Value> {
 
 impl Engine {
     pub fn open(dir: &Path, today: Option<Date>) -> Self {
+        let device = Device::load(dir);
         let mut e = Self {
             dir: dir.to_path_buf(),
-            store: Store::open(&paths::database(dir)).map_err(|e| e.to_string()),
+            store: Store::open(&paths::database(dir))
+                .map(|mut s| {
+                    s.set_device(&device.id);
+                    s
+                })
+                .map_err(|e| e.to_string()),
+            device,
+            sync: sync::State::default(),
+            session: None,
+            failures: (0, None),
+            picked: None,
             today,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -122,7 +162,79 @@ impl Engine {
             log::warn!("sauvegarde du jour impossible : {m}");
         }
         e.today_month();
+        e.start_session();
         e
+    }
+
+    /// Ouvre la session habituelle, sauf si un mot de passe est à donner ou si
+    /// l'on ne sait pas qui est devant l'écran.
+    fn start_session(&mut self) {
+        let linked = self.device.link.is_some();
+        self.session = self.db().ok().and_then(|s| {
+            let me = s.settings().ok()?.me;
+            let people = s.people().ok()?;
+            let protected = |p: &Person| p.protected;
+            let mine = people.iter().find(|p| p.id == me).is_some_and(protected);
+            (!mine && (linked || !people.iter().any(protected))).then_some(me)
+        });
+    }
+
+    fn open_session(&mut self, person: u8) -> Result<()> {
+        // Ce que l'un a fait ne s'annule pas dans la session de l'autre.
+        if self.session != Some(person) {
+            self.forget_actions();
+        }
+        let s = self.db()?;
+        let settings = s.settings()?;
+        s.set_settings(Settings {
+            me: person,
+            ..settings
+        })?;
+        self.session = Some(person);
+        self.failures = (0, None);
+        Ok(())
+    }
+
+    /// Vérifie un secret, en ralentissant les essais répétés.
+    fn check_secret(&mut self, given: &str, stored: &str, field: &str, wrong: &str) -> Result<()> {
+        if let (5.., Some(last)) = self.failures
+            && last.elapsed().as_secs() < 30
+        {
+            return Err(Error::field(
+                field,
+                "Trop d'essais. Attendez trente secondes, puis réessayez.",
+            ));
+        }
+        if secret::verify(given, stored) {
+            return Ok(());
+        }
+        self.failures = (self.failures.0 + 1, Some(std::time::Instant::now()));
+        Err(Error::field(field, wrong))
+    }
+
+    /// Budgets personnels à cacher dans cette session. Sur un ordinateur relié,
+    /// un budget privé n'existe que chez son propriétaire.
+    fn hidden(&mut self) -> Result<[bool; 2]> {
+        let (session, owner) = (self.session, self.device.link.as_ref().map(|l| l.person));
+        let people = self.db()?.people()?;
+        Ok([0, 1].map(|i| {
+            let id = i as u8 + 1;
+            people.get(i).is_some_and(|p| p.private)
+                && (session != Some(id) || owner.is_some_and(|o| o != id))
+        }))
+    }
+
+    pub(crate) fn now(&self) -> String {
+        format!(
+            "{}T{}",
+            self.today(),
+            ZonedDateTime::now().strftime("%H:%M")
+        )
+    }
+
+    /// Dossier choisi par l'utilisateur, pour créer ou rejoindre un partage.
+    pub fn set_picked(&mut self, folder: PathBuf) {
+        self.picked = Some(folder);
     }
 
     pub fn today(&self) -> Date {
@@ -134,7 +246,7 @@ impl Engine {
     }
 
     /// Commence le mois en cours s'il ne l'est pas (récurrences comprises).
-    fn today_month(&mut self) {
+    pub(crate) fn today_month(&mut self) {
         let m = Month::of(self.today());
         if let Ok(s) = &mut self.store
             && let Err(e) = s.record(true, |s| s.create_month(m))
@@ -143,7 +255,15 @@ impl Engine {
         }
     }
 
+    /// La base, pour les actions demandées par l'utilisateur connecté.
     pub fn store(&mut self) -> Result<&mut Store> {
+        if self.store.is_ok() && self.session.is_none() {
+            return Err(Error::refused("Ouvrez d'abord une session."));
+        }
+        self.db()
+    }
+
+    pub(crate) fn db(&mut self) -> Result<&mut Store> {
         self.store
             .as_mut()
             .map_err(|m| Error::refused(format!("Vos données n'ont pas pu être ouvertes. {m}")))
@@ -155,7 +275,7 @@ impl Engine {
 
     pub fn daily_backup(&mut self, refresh: bool) -> Result<()> {
         let (dir, today) = (self.backups(), self.today().to_string());
-        backup::daily(self.store()?, &dir, &today, refresh)
+        backup::daily(self.db()?, &dir, &today, refresh)
     }
 
     fn stamp(&self) -> String {
@@ -173,9 +293,29 @@ impl Engine {
         let (backups, stamp) = (self.backups(), self.stamp());
         if self.store.is_err() {
             self.set_aside()?;
+            self.session = Some(1);
         }
+        self.store()?;
         self.forget_actions();
-        backup::restore(self.store()?, source, &backups, &stamp)?;
+        let known = self.db()?.settings()?.ready;
+        // Une vieille sauvegarde ne rouvre pas ce qui a été protégé depuis.
+        let guards = [self.db()?.guard_of(1)?, self.db()?.guard_of(2)?];
+        if let Some(link) = self.device.link.clone() {
+            let mut old = Store::memory()?;
+            backup::load(&mut old, source)?;
+            let s = self.db()?;
+            backup::safety_copy(s, &backups, &stamp)?;
+            sync::restore_shared(s, &old, link.person)?;
+        } else {
+            backup::restore(self.db()?, source, &backups, &stamp)?;
+            if known {
+                for (i, g) in guards.iter().enumerate() {
+                    self.db()?.set_guard(i as u8 + 1, g)?;
+                }
+            } else {
+                self.start_session();
+            }
+        }
         self.today_month();
         Ok(())
     }
@@ -196,13 +336,20 @@ impl Engine {
                     .join(format!("budget-illisible-{}.db", self.stamp())),
             )?;
         }
-        self.store = Ok(Store::open(&db)?);
+        let mut s = Store::open(&db)?;
+        s.set_device(&self.device.id);
+        self.store = Ok(s);
         Ok(())
     }
 
     /// Tout effacer, après une copie de sécurité.
     fn reset(&mut self) -> Result<()> {
         let (backups, stamp) = (self.backups(), self.stamp());
+        if self.device.link.is_some() {
+            return Err(Error::refused(
+                "Arrêtez d'abord le partage sur cet ordinateur.",
+            ));
+        }
         if self.store.is_ok() {
             backup::safety_copy(self.store()?, &backups, &stamp)?;
             // Ferme la connexion avant de retirer le fichier (obligatoire sous Windows).
@@ -212,6 +359,7 @@ impl Engine {
         self.forget_actions();
         self.set_aside()?;
         self.today_month();
+        self.start_session();
         Ok(())
     }
 
@@ -223,18 +371,52 @@ impl Engine {
             "currentMonth": Month::of(self.today()).to_string(),
         });
         let mut v = common;
+        let hidden = self.hidden().unwrap_or_default();
+        let share = self.share_view();
         match &self.store {
             Ok(s) => {
+                let mut people = s.people()?;
+                for (p, h) in people.iter_mut().zip(hidden) {
+                    p.hidden = h;
+                }
+                v["people"] = out(people)?;
                 v["settings"] = out(s.settings()?)?;
-                v["people"] = out(s.people()?)?;
-                v["undo"] = json!(self.undo.last().map(|a| &a.label));
-                v["redo"] = json!(self.redo.last().map(|a| &a.label));
-                v["months"] = out(s.months()?)?;
-                v["categories"] = out(s.categories()?)?;
+                v["session"] = json!(self.session);
+                if self.session.is_some() {
+                    v["months"] = out(s.months()?)?;
+                    v["categories"] = out(s.categories()?)?;
+                    v["undo"] = json!(self.undo.last().map(|a| &a.label));
+                    v["redo"] = json!(self.redo.last().map(|a| &a.label));
+                    v["share"] = share;
+                }
             }
             Err(m) => v["broken"] = json!(m),
         }
         Ok(v)
+    }
+
+    fn share_view(&self) -> Value {
+        let Some(link) = &self.device.link else {
+            return Value::Null;
+        };
+        json!({
+            "folder": link.folder.to_string_lossy(),
+            "code": link.code,
+            "person": link.person,
+            "name": self.device.name,
+            "last": self.sync.last,
+            "error": self.sync.error,
+            "warning": self.sync.warning,
+            "peers": self.device.peers,
+            "conflicts": self.device.conflicts.iter().map(|c| json!({
+                "id": c.id,
+                "table": c.table,
+                "mine": c.mine,
+                "person": c.person,
+                "kept": serde_json::from_str::<Value>(&c.kept).unwrap_or_default(),
+                "lost": serde_json::from_str::<Value>(&c.lost).unwrap_or_default(),
+            })).collect::<Vec<_>>(),
+        })
     }
 
     pub fn dispatch(&mut self, cmd: &str, a: Value) -> std::result::Result<Value, ApiError> {
@@ -249,7 +431,16 @@ impl Engine {
     fn run(&mut self, cmd: &str, a: Value) -> Result<Value> {
         match cmd {
             "boot" => return self.boot(),
-            "backups" => return out(backup::list(&self.backups())),
+            "backups" => {
+                if self.store.is_ok() {
+                    self.store()?;
+                }
+                return out(backup::list(&self.backups()));
+            }
+            "login" | "recover" | "logout" | "password" | "private" => {
+                return self.session_command(cmd, a);
+            }
+            _ if cmd.starts_with("share_") => return self.share_command(cmd, a),
             "restore_local" => {
                 let path = backup::local(&self.backups(), &args::<NameArg>(a)?.name)?;
                 self.restore(&path)?;
@@ -264,6 +455,7 @@ impl Engine {
         if cmd == "undo" || cmd == "redo" {
             return self.replay(cmd == "redo");
         }
+        let hidden = self.hidden()?;
         let s = self.store()?;
         match cmd {
             "settings" => return out(s.set_settings(args(a)?)?),
@@ -271,15 +463,46 @@ impl Engine {
                 let x: PeopleArg = args(a)?;
                 return out(s.record(false, |s| s.set_people(x.people))?.0);
             }
-            "month" => return out(s.month_view(args::<MonthArg>(a)?.month.parse()?)?),
-            "goals" => return out(s.goals()?),
-            "history" => return out(s.history()?),
-            "search" => return out(s.search(&args(a)?)?),
+            "month" => {
+                let mut v = s.month_view(args::<MonthArg>(a)?.month.parse()?)?;
+                let secret = secret_goals(s, hidden)?;
+                v.ops.retain(|o| visible(o, hidden));
+                v.savings.retain(|x| !secret.contains(&x.goal_id));
+                v.missing
+                    .retain(|m| !personal_kind(m.kind) || !hides(hidden, m.person));
+                mask(&mut v.personal, hidden);
+                return out(v);
+            }
+            "goals" => {
+                let mut list = s.goals()?;
+                list.retain(|g| !hides(hidden, g.owner));
+                return out(list);
+            }
+            "history" => {
+                let mut list = s.history()?;
+                for h in &mut list {
+                    mask(&mut h.personal, hidden);
+                    h.personal_by_category.retain(|c| !hides(hidden, c.person));
+                }
+                return out(list);
+            }
+            "search" => {
+                let mut list = s.search(&args(a)?)?;
+                list.retain(|o| visible(o, hidden));
+                return out(list);
+            }
             _ => {}
         }
         // Tout le reste modifie le budget : enregistré d'un bloc, et annulable.
         let auto = cmd == "month_create" || cmd == "missing_add";
-        let ((value, label, month), changes) = s.record(auto, |s| act(s, cmd, a))?;
+        let ((value, label, month), changes) = s.record(auto, |s| {
+            let done = act(s, cmd, a)?;
+            // Préparer un mois reconduit aussi les opérations privées.
+            if !auto {
+                s.check_hidden(hidden)?;
+            }
+            Ok(done)
+        })?;
         if !changes.is_empty() {
             self.redo.clear();
             self.undo.push(Action {
@@ -294,7 +517,211 @@ impl Engine {
         Ok(value)
     }
 
+    pub fn export_csv(&mut self, target: &Path) -> Result<()> {
+        let hidden = self.hidden()?;
+        backup::export_csv(self.store()?, target, hidden)
+    }
+
+    // --- Sessions -------------------------------------------------------------
+
+    fn session_command(&mut self, cmd: &str, a: Value) -> Result<Value> {
+        let x: SessionArg = args(a)?;
+        match cmd {
+            "login" => {
+                let (_, code, _) = self.db()?.guard_of(x.person)?;
+                if !code.is_empty() && self.session != Some(x.person) {
+                    self.check_secret(
+                        &x.password,
+                        &code,
+                        "password",
+                        "Ce n'est pas le bon mot de passe.",
+                    )?;
+                }
+                self.open_session(x.person)?;
+            }
+            // Mot de passe oublié : le code de secours l'efface.
+            "recover" => {
+                let (private, _, recovery) = self.db()?.guard_of(x.person)?;
+                self.check_secret(
+                    &secret::clean_code(&x.password),
+                    &recovery,
+                    "password",
+                    "Ce n'est pas le bon code de secours.",
+                )?;
+                self.set_guard(x.person, (private, String::new(), String::new()))?;
+                self.open_session(x.person)?;
+            }
+            "logout" => {
+                self.forget_actions();
+                self.session = None;
+            }
+            "private" => {
+                let me = self.me()?;
+                let (_, code, recovery) = self.db()?.guard_of(me)?;
+                self.set_guard(me, (x.value, code, recovery))?;
+            }
+            _ => {
+                let me = self.me()?;
+                let (private, code, _) = self.db()?.guard_of(me)?;
+                if !code.is_empty() {
+                    self.check_secret(
+                        &x.password,
+                        &code,
+                        "password",
+                        "Ce n'est pas votre mot de passe actuel.",
+                    )?;
+                }
+                if x.new.is_empty() {
+                    self.set_guard(me, (private, String::new(), String::new()))?;
+                    return Ok(Value::Null);
+                }
+                if x.new.chars().count() < 4 {
+                    return Err(Error::field("new", "Quatre caractères au moins."));
+                }
+                let recovery = secret::new_code();
+                let guard = (
+                    private,
+                    secret::hash(&x.new)?,
+                    secret::hash(&secret::clean_code(&recovery))?,
+                );
+                self.set_guard(me, guard)?;
+                return Ok(json!(recovery));
+            }
+        }
+        Ok(Value::Null)
+    }
+
+    fn me(&self) -> Result<u8> {
+        self.session
+            .ok_or_else(|| Error::refused("Ouvrez d'abord une session."))
+    }
+
+    fn set_guard(&mut self, person: u8, guard: (bool, String, String)) -> Result<()> {
+        self.db()?
+            .record(false, |s| s.set_guard(person, &guard))
+            .map(|_| ())
+    }
+
+    // --- Partage --------------------------------------------------------------
+
+    fn share_command(&mut self, cmd: &str, a: Value) -> Result<Value> {
+        let picked = |e: &Self| {
+            e.picked
+                .clone()
+                .ok_or_else(|| Error::field("folder", "Choisissez un dossier."))
+        };
+        // Rejoindre est possible dès le premier démarrage, sans session.
+        let fresh = self.db().and_then(|s| s.settings()).is_ok_and(|s| !s.ready);
+        if !fresh {
+            self.store()?;
+        }
+        let not_linked = |e: &Self| match e.device.link {
+            Some(_) => Err(Error::refused("Cet ordinateur est déjà relié.")),
+            None => Ok(()),
+        };
+        match cmd {
+            "share_folder" => {
+                let folder = picked(self)?;
+                Ok(json!({ "folder": folder.to_string_lossy(), "exists": sync::exists(&folder) }))
+            }
+            "share_create" => {
+                not_linked(self)?;
+                let link = sync::create(&picked(self)?, self.me()?)?;
+                self.sync = sync::State::default();
+                self.device.link = Some(link);
+                self.device.save(&self.dir)?;
+                Ok(Value::Null)
+            }
+            // Le code est-il bon, et qui trouve-t-on de l'autre côté ?
+            "share_look" => {
+                not_linked(self)?;
+                let x: ShareArg = args(a)?;
+                let link = sync::open(&picked(self)?, &x.code, 1)?;
+                Ok(json!({ "people": sync::look(&link)? }))
+            }
+            "share_join" => {
+                not_linked(self)?;
+                let x: ShareArg = args(a)?;
+                if !(1..=2).contains(&x.person) {
+                    return Err(Error::field("person", "Dites qui vous êtes."));
+                }
+                let link = sync::open(&picked(self)?, &x.code, x.person)?;
+                let stored = sync::password_of(&link, x.person)?;
+                if !stored.is_empty() {
+                    self.check_secret(
+                        &x.password,
+                        &stored,
+                        "password",
+                        "Ce n'est pas le bon mot de passe.",
+                    )?;
+                }
+                let (backups, stamp) = (self.backups(), self.stamp());
+                backup::safety_copy(self.db()?, &backups, &stamp)?;
+                if let Err(e) = self.sync_join(link) {
+                    // Rien n'est perdu : on remet ce qu'il y avait.
+                    let copy = backup::safety_path(&backups, &stamp);
+                    backup::load(self.db()?, &copy)?;
+                    return Err(e);
+                }
+                let s = self.db()?;
+                let settings = s.settings()?;
+                s.set_settings(Settings {
+                    ready: true,
+                    ..settings
+                })?;
+                self.forget_actions();
+                self.open_session(x.person)?;
+                self.today_month();
+                Ok(Value::Null)
+            }
+            "share_stop" => {
+                if let Some(link) = self.device.link.take() {
+                    sync::remove_own_file(&link, &self.device.id);
+                }
+                self.device.peers.clear();
+                self.device.conflicts.clear();
+                self.sync = sync::State::default();
+                self.device.save(&self.dir)?;
+                Ok(Value::Null)
+            }
+            "share_rename" => {
+                let x: ShareArg = args(a)?;
+                let name: String = x.name.trim().chars().take(40).collect();
+                if name.is_empty() {
+                    return Err(Error::field("name", "Donnez un nom à cet ordinateur."));
+                }
+                self.device.name = name;
+                self.device.save(&self.dir)?;
+                self.sync.resend();
+                Ok(Value::Null)
+            }
+            // Modification croisée : garder ce qui l'est, ou prendre l'autre.
+            "share_keep" | "share_swap" => {
+                let x: ShareArg = args(a)?;
+                let list = &self.device.conflicts;
+                let c = list.iter().find(|c| c.id == x.id).cloned();
+                let c = c.ok_or(Error::NotFound)?;
+                self.device.conflicts.retain(|o| o.id != x.id);
+                self.device.save(&self.dir)?;
+                if cmd == "share_swap" {
+                    let (((), label), changes) = self
+                        .db()?
+                        .record(false, |s| Ok((sync::swap(s, &c)?, sync::name_of(&c.lost))))?;
+                    self.redo.clear();
+                    self.undo.push(Action {
+                        label: format!("autre version de « {label} »"),
+                        month: None,
+                        changes,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            _ => Err(Error::refused(format!("Commande inconnue : {cmd}"))),
+        }
+    }
+
     fn replay(&mut self, redo: bool) -> Result<Value> {
+        self.store()?;
         let from = if redo { &mut self.redo } else { &mut self.undo };
         let Some(action) = from.pop() else {
             return Ok(Value::Null);
@@ -308,6 +735,35 @@ impl Engine {
             self.redo.push(action);
         }
         Ok(answer)
+    }
+}
+
+fn personal_kind(k: Kind) -> bool {
+    matches!(k, Kind::Personnelle | Kind::RevenuPerso)
+}
+
+fn hides(hidden: [bool; 2], person: u8) -> bool {
+    person > 0 && hidden[usize::from(person) - 1]
+}
+
+fn visible(o: &Op, hidden: [bool; 2]) -> bool {
+    !personal_kind(o.kind) || !hides(hidden, o.person)
+}
+
+fn secret_goals(s: &Store, hidden: [bool; 2]) -> Result<Vec<i64>> {
+    Ok(s.goals()?
+        .iter()
+        .filter(|g| hides(hidden, g.owner))
+        .map(|g| g.id)
+        .collect())
+}
+
+/// Un budget personnel privé ne laisse voir aucun montant.
+fn mask(personal: &mut [Personal; 2], hidden: [bool; 2]) {
+    for (p, h) in personal.iter_mut().zip(hidden) {
+        if h {
+            *p = Personal::default();
+        }
     }
 }
 

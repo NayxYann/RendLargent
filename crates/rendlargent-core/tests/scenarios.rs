@@ -468,7 +468,7 @@ fn donnees_de_la_version_0_0_1() {
     let b = a.run("boot", json!({}));
     assert_eq!(
         b["people"],
-        json!([{ "id": 1, "name": "Alex", "color": "bleu" }, { "id": 2, "name": "Camille", "color": "orange" }])
+        json!([{ "id": 1, "name": "Alex", "color": "bleu", "private": false, "protected": false, "hidden": false }, { "id": 2, "name": "Camille", "color": "orange", "private": false, "protected": false, "hidden": false }])
     );
     assert_eq!(b["settings"]["ready"], true);
     let v = a.month("2026-12");
@@ -500,7 +500,10 @@ fn prenoms_et_couleurs() {
     let mut a = App::at("2026-12-22");
     let set = |n1: &str, c1: &str, n2: &str, c2: &str| json!({ "people": [{ "name": n1, "color": c1 }, { "name": n2, "color": c2 }] });
     let p = a.run("people", set(" Alex ", "violet", "Sacha", "vert"));
-    assert_eq!(p[0], json!({ "id": 1, "name": "Alex", "color": "violet" }));
+    assert_eq!(
+        (&p[0]["name"], &p[0]["color"]),
+        (&json!("Alex"), &json!("violet"))
+    );
     for (x, field) in [
         (set("Alex", "violet", "alex", "vert"), "name2"),
         (set("Alex", "violet", "Sacha", "violet"), "color2"),
@@ -819,7 +822,7 @@ fn copies_quotidiennes_limitees() {
 fn export_tableur() {
     let (mut a, _) = App::example("2026-12-22");
     let p = a.dir.path().join("export.csv");
-    rendlargent_core::backup::export_csv(a.e.store().unwrap(), &p).unwrap();
+    rendlargent_core::backup::export_csv(a.e.store().unwrap(), &p, [false; 2]).unwrap();
     let t = std::fs::read_to_string(p).unwrap();
     assert!(t.starts_with('\u{feff}'));
     assert!(t.contains("Dépense commune;Loyer;Loyer;1360,00;Personne 1;oui;"));

@@ -7,6 +7,7 @@
   import { colorOf } from '../lib/people'
   import ColorPick from '../parts/ColorPick.svelte'
   import Field from '../parts/Field.svelte'
+  import JoinForm from '../parts/JoinForm.svelte'
   import Segmented from '../parts/Segmented.svelte'
   import Toggle from '../parts/Toggle.svelte'
 
@@ -31,7 +32,8 @@
   async function first() {
     try {
       await api('people', { people: $state.snapshot(people) })
-      await saveSettings({ me, autoUpdate })
+      await api('login', { person: me })
+      await saveSettings({ autoUpdate })
       app.who = me
       errors = {}
       step = 1
@@ -92,8 +94,15 @@
         </div>
         <div class="field"><b class="small">Qui utilise cet ordinateur ?</b><Segmented label="Qui utilise cet ordinateur ?" value={me} options={who} onchange={(p) => (me = p)} /></div>
         <Toggle checked={autoUpdate} onchange={(x) => (autoUpdate = x)} label="Vérifier les mises à jour au démarrage" hint="Lit la liste des versions sur GitHub. Vos données, elles, ne quittent jamais cet ordinateur." />
-        <div class="row end">{#if inApp}<button type="button" class="link small grow left" onclick={restore}>J'ai déjà une sauvegarde</button>{/if}<button class="btn main">Continuer</button></div>
+        <div class="row end"><span class="grow row wrap"><button type="button" class="link small" onclick={() => (step = 9)}>Rejoindre un budget partagé</button>{#if inApp}<button type="button" class="link small" onclick={restore}>J'ai déjà une sauvegarde</button>{/if}</span><button class="btn main">Continuer</button></div>
       </form>
+    {:else if step === 9}
+      <div class="stack">
+        <h1>Rejoindre un budget partagé</h1>
+        <p class="muted">Le partage se crée d'abord sur l'autre ordinateur : Réglages, « Partage entre deux ordinateurs ».</p>
+        <JoinForm />
+        <button type="button" class="link small left" onclick={() => (step = 0)}>Revenir</button>
+      </div>
     {:else if step === 1}
       <div class="stack">
         <h1>Vos revenus de {monthName(month)}</h1>
@@ -120,7 +129,7 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .field { display: grid; gap: 6px; justify-items: start; }
   .end { justify-content: flex-end; }
-  .left { text-align: left; }
+  .left { justify-self: start; }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .euro { position: relative; width: 130px; }
   .euro input { text-align: right; padding-right: 30px; }

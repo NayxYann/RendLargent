@@ -21,7 +21,7 @@
   let why = $state(false)
 
   const cats = $derived(categoriesOf('revenu').filter((k) => incomes.some((o) => o.categoryId === k.id)))
-  function add(kind: 'commune' | 'revenu', person = app.boot!.settings.me) {
+  function add(kind: 'commune' | 'revenu', person = app.boot!.session!) {
     app.modal = { type: 'op', kind, month: app.month, person }
   }
   const removeTransfer = (t: Transfer) =>
@@ -86,7 +86,7 @@
     <div class="cols">
       <section class="card">
         <div class="head"><h2>Dépenses communes</h2>{#if common.length}<span class="muted small">{plural(common.length, 'dépense', 'dépenses')}</span>{/if}</div>
-        <OpTable ops={common} kind="commune" month={app.month} person={app.boot!.settings.me} {locked} showPerson addLabel="Ajouter une dépense" emptyText="Loyer, électricité, internet… Ajoutez ce que vous payez à deux." />
+        <OpTable ops={common} kind="commune" month={app.month} person={app.boot!.session!} {locked} showPerson addLabel="Ajouter une dépense" emptyText="Loyer, électricité, internet… Ajoutez ce que vous payez à deux." />
       </section>
 
       <div class="stack">

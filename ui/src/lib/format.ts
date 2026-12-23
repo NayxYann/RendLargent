@@ -35,6 +35,14 @@ export const longDate = (d: string) => `${+d.slice(8) === 1 ? '1er' : +d.slice(8
 /** « d'Alex », « de Camille » */
 export const of = (name: string) => (/^[aeiouyhàâäéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`)
 
+/** « aujourd'hui à 21 h 40 », « hier à 9 h 05 », « le 12 décembre à 18 h 30 » */
+export function ago(at: string, today: string): string {
+  const [d, t] = at.split('T')
+  const hour = `${+t.slice(0, 2)}${NB}h${NB}${t.slice(3, 5)}`
+  const days = Math.round((Date.parse(today) - Date.parse(d)) / 86_400_000)
+  return `${days <= 0 ? "aujourd'hui" : days === 1 ? 'hier' : `le ${longDate(d)}`} à ${hour}`
+}
+
 export const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 export const sum = (l: number[]) => l.reduce((a, b) => a + b, 0)
 export const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`

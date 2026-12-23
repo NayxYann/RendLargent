@@ -100,6 +100,40 @@ Choix faits là où le cahier des charges laissait la place.
 - Douze teintes préparées (claire, sombre, bandeau) plutôt qu'une couleur libre :
   le texte reste lisible partout. Deux personnes ne peuvent pas avoir la même.
 
+## Sessions
+
+- Une session par personne. Sans mot de passe, celle de la dernière personne
+  s'ouvre toute seule. Dès qu'un mot de passe existe, l'application demande « Qui
+  êtes-vous ? » (sauf sur un ordinateur relié dont la personne n'en a pas).
+- Le moteur, pas seulement l'écran, refuse toute lecture sans session et cache le
+  budget privé de l'autre : listes, totaux, recherche, historique, export.
+- Mot de passe : empreinte Argon2id, cinq essais puis trente secondes d'attente.
+  Oublié : un code de secours, affiché une seule fois, le retire.
+- **Limite assumée** : le mot de passe n'est pas un chiffrement. Le fichier de
+  données reste lisible par qui a accès à la session Windows, et une sauvegarde
+  contient tout.
+
+## Partage entre ordinateurs
+
+- Un dossier recopié par iCloud, OneDrive ou un disque réseau. RendLargent ne se
+  connecte à aucun de ces services.
+- Chaque ordinateur n'écrit que **son** fichier : l'état complet de ce qu'il
+  partage, compressé puis chiffré (XChaCha20-Poly1305, clé tirée d'un code de 80
+  bits par Argon2id). Un fichier incomplet ou abîmé est ignoré, puis relu.
+- Fusion ligne par ligne : la modification la plus récente gagne, quel que soit
+  l'ordre d'arrivée. Une ligne modifiée des deux côtés sans que l'un ait vu l'autre
+  est signalée à celui qui le constate, avec les deux versions.
+- Les opérations reconduites ont un identifiant déduit de la série et du mois : pas
+  de doublon. Elles gardent la date de l'opération copiée, donc une vraie saisie
+  passe devant. Une récurrence arrêtée d'un côté ne revient pas par l'autre.
+- Rejoindre **remplace** le budget de l'ordinateur (copie de sécurité avant). Deux
+  budgets commencés séparément ne sont pas additionnés.
+- Budget privé : jamais envoyé, et retiré de l'ordinateur de l'autre. Il n'est
+  donc pas recopié non plus entre deux ordinateurs d'une même personne. Les noms
+  de catégories, eux, restent communs.
+- Les deux ordinateurs doivent avoir le même format de base ; sinon l'application
+  demande la mise à jour.
+
 ## Technique
 
 - Rust pour la logique et la sécurité, Tauri 2 (WebView2, présent dans Windows 11)

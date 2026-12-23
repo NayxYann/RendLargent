@@ -9,7 +9,7 @@
 
   let { goal, withdraw }: { goal: Goal; withdraw: boolean } = $props()
   const today = app.boot!.today
-  let person = $state(untrack(() => goal.owner || app.boot!.settings.me))
+  let person = $state(untrack(() => goal.owner || app.boot!.session!))
   let amount = $state('')
   let date = $state(today.startsWith(app.month) ? today : `${app.month}-01`)
   let errors = $state<Record<string, string>>({})

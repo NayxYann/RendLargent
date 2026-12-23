@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/rendlargent-core", "crates/rendlargent"]
 
 [workspace.package]
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/NayxYann/RendLargent"
@@ -19,3 +19,9 @@ codegen-units = 1
 strip = true
 panic = "abort"
 overflow-checks = true
+
+# Argon2 est volontairement coûteux : sans optimisation, les essais traînent.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

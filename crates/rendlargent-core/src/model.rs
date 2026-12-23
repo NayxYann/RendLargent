@@ -111,6 +111,12 @@ pub struct Person {
     pub name: String,
     /// Une des couleurs de `store::PEOPLE_COLORS`.
     pub color: String,
+    /// Garde son budget personnel pour elle.
+    pub private: bool,
+    /// Un mot de passe est demandé pour ouvrir sa session.
+    pub protected: bool,
+    /// Son budget personnel n'est pas consultable dans cette session.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

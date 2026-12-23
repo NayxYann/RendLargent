@@ -1,8 +1,10 @@
 <script lang="ts">
   import { native, api, inApp } from '../lib/api'
   import { longDate, of } from '../lib/format'
-  import { act, app, ask, categoriesOf, checkUpdate, fieldsOf, guard, installUpdate, name, reload, saveSettings, toast, write } from '../lib/state.svelte'
+  import { act, app, ask, categoriesOf, checkUpdate, fieldsOf, guard, installUpdate, reload, saveSettings, toast, write } from '../lib/state.svelte'
   import type { BackupFile, Category, CategoryKind, Settings } from '../lib/types'
+  import MonProfil from './MonProfil.svelte'
+  import Partage from './Partage.svelte'
   import Band from '../parts/Band.svelte'
   import ColorPick from '../parts/ColorPick.svelte'
   import Field from '../parts/Field.svelte'
@@ -75,7 +77,7 @@
     await refresh()
     toast('Sauvegarde restaurée.')
   }
-  const warning = 'Vos données actuelles seront remplacées. Une copie de sécurité est faite juste avant : elle restera dans la liste ci-dessous.'
+  const warning = $derived((app.boot!.share ? "Le budget sera remplacé sur les deux ordinateurs." : 'Vos données actuelles seront remplacées.') + ' Une copie de sécurité est faite juste avant : elle restera dans la liste ci-dessous.')
   const restoreFile = () =>
     ask('Restaurer une sauvegarde ?', warning, [{ label: 'Choisir le fichier', run: () => guard(async () => { if (await native<boolean>('backup_restore')) await afterRestore() }) }])
   const restoreLocal = (b: BackupFile) =>
@@ -108,9 +110,11 @@
           </div>
         {/each}
       </div>
-      <div class="line"><span class="label">Qui utilise cet ordinateur</span>
-        <Segmented label="Qui utilise cet ordinateur" value={s.me} onchange={(v) => { app.who = v; set({ me: v }) }} options={[1, 2].map((p) => ({ value: p, label: name(p), color: `var(--p${p})` }))} /></div>
     </section>
+
+    <MonProfil />
+
+    <Partage />
 
     <section class="card stack">
       <h2>Affichage</h2>
@@ -150,7 +154,7 @@
     <div class="stack">
       <section class="card stack">
         <h2>Vos données</h2>
-        <p class="muted small">Tout reste sur cet ordinateur. Aucun compte, aucune connexion à votre banque, aucun envoi.</p>
+        <p class="muted small">{app.boot!.share ? 'Sur cet ordinateur et, chiffrées, dans votre dossier partagé. Aucune connexion à votre banque, aucun serveur.' : 'Tout reste sur cet ordinateur. Aucune connexion à votre banque, aucun envoi.'}</p>
         <div class="row wrap">
           <button type="button" class="btn main" onclick={() => exportTo('backup_export', 'Sauvegarde enregistrée.')}><Icon name="download" />Sauvegarder dans un fichier</button>
           <button type="button" class="btn" onclick={restoreFile}><Icon name="restore" />Restaurer</button>

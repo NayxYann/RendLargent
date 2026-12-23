@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { listen } from '@tauri-apps/api/event'
   import { inApp, native } from './lib/api'
-  import { app, checkUpdate, dismiss, guard, installUpdate, reload, replay, type Page } from './lib/state.svelte'
+  import { app, checkUpdate, dismiss, guard, hidden, installUpdate, reload, replay, type Page } from './lib/state.svelte'
   import { colorOf } from './lib/people'
   import Dialogs from './parts/Dialogs.svelte'
   import Icon from './parts/Icon.svelte'
@@ -14,6 +14,8 @@
   import Perso from './pages/Perso.svelte'
   import Recherche from './pages/Recherche.svelte'
   import Reglages from './pages/Reglages.svelte'
+  import Session from './pages/Session.svelte'
+  import SessionMenu from './parts/SessionMenu.svelte'
   import Secours from './pages/Secours.svelte'
 
   const s = $derived(app.boot?.settings)
@@ -61,10 +63,13 @@
     const onFocus = () => { if (app.boot && !app.boot.broken && !app.modal) guard(reload) }
     window.addEventListener('focus', onFocus)
     const off = inApp ? listen<number>('update-progress', (e) => (app.update.progress = e.payload)) : null
+    // Des saisies viennent d'arriver de l'autre ordinateur.
+    const offShared = inApp ? listen('shared', () => guard(reload)) : null
     return () => {
       mq.removeEventListener('change', onTheme)
       window.removeEventListener('focus', onFocus)
       off?.then((f) => f())
+      offShared?.then((f) => f())
     }
   })
 
@@ -83,7 +88,8 @@
     else if (k === 'n' && app.view?.exists && !app.view.closed) {
       e.preventDefault()
       const perso = app.page === 'perso'
-      app.modal = { type: 'op', kind: perso ? 'personnelle' : 'commune', month: app.month, person: perso ? app.who : s.me }
+      if (perso && hidden(app.who)) return
+      app.modal = { type: 'op', kind: perso ? 'personnelle' : 'commune', month: app.month, person: perso ? app.who : app.boot!.session! }
     }
   }
 </script>
@@ -94,6 +100,8 @@
   <div class="empty"><h2>RendLargent n'a pas pu démarrer</h2><p>{app.fatal}</p></div>
 {:else if app.boot?.broken}
   <Secours />
+{:else if app.boot?.session === null}
+  <Session />
 {:else if app.boot && !s?.ready}
   <Accueil />
 {:else if app.boot && app.view}
@@ -110,11 +118,14 @@
       <span class="grow"></span>
       {#if app.update.status === 'disponible'}<button type="button" class="btn small" onclick={installUpdate}>Mettre à jour vers {app.update.version}</button>
       {:else if app.update.status === 'telechargement'}<span class="small muted">Mise à jour : {Math.round(app.update.progress * 100)} %</span>{/if}
+      {#if app.boot.share?.conflicts.length}<button type="button" class="btn small" onclick={() => (app.modal = { type: 'conflicts' })}><Icon name="alert" size={16} />À vérifier : {app.boot.share.conflicts.length}</button>{/if}
+      {#if app.boot.share?.error}<button type="button" class="tool alert" title="Partage : {app.boot.share.error}" aria-label="Problème de partage" onclick={() => (app.page = 'reglages')}><Icon name="alert" size={20} /></button>{/if}
       <button type="button" class="tool" disabled={!app.boot.undo} title={app.boot.undo ? `Annuler : ${app.boot.undo} (Ctrl + Z)` : 'Rien à annuler'} aria-label="Annuler la dernière action" onclick={() => replay('undo')}><Icon name="undo" size={20} /></button>
       <button type="button" class="tool" disabled={!app.boot.redo} title={app.boot.redo ? `Rétablir : ${app.boot.redo} (Ctrl + Y)` : 'Rien à rétablir'} aria-label="Rétablir l'action annulée" onclick={() => replay('redo')}><Icon name="redo" size={20} /></button>
       <span class="sep"></span>
       <button type="button" class="tool" aria-current={app.page === 'recherche' ? 'page' : undefined} title="Rechercher (Ctrl + F)" aria-label="Rechercher" onclick={() => (app.page = 'recherche')}><Icon name="search" size={20} /></button>
       <button type="button" class="tool" aria-current={app.page === 'reglages' ? 'page' : undefined} title="Réglages" aria-label="Réglages" onclick={() => (app.page = 'reglages')}><Icon name="settings" size={20} /></button>
+      <SessionMenu />
     </nav>
     <div class="view" bind:this={view}>
       {#if app.page === 'couple'}<Couple />
@@ -151,6 +162,7 @@
   .tab:focus-visible { outline-offset: -4px; }
   .tab[aria-current]:focus-visible { outline-color: #fff; }
   .tool { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 6px; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
+  .tool.alert { color: var(--warn); }
   .tool:disabled { opacity: 0.35; }
   .sep { align-self: center; width: 1px; height: 22px; margin-bottom: 6px; background: var(--line); }
   .tool:hover:not(:disabled), .tool[aria-current] { background: var(--soft); color: var(--ink); }
