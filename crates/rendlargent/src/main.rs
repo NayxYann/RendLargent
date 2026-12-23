@@ -69,7 +69,7 @@ fn api(window: WebviewWindow, app: State<App>, cmd: String, args: Value) -> Answ
     }
     if answer.is_ok() && !READS.contains(&cmd.as_str()) {
         if cmd == "reset" {
-            windows::close_all_pages(window.app_handle());
+            windows::arrange(window.app_handle());
         }
         windows::changed(window.app_handle(), window.label());
     }
@@ -253,9 +253,11 @@ fn main() {
             pick_folder,
             open_data_dir,
             open_project,
-            windows::tab_open,
-            windows::tab_close,
+            windows::tab_move,
+            windows::tab_collect,
+            windows::tab_hover,
             windows::tab_drop,
+            windows::window_here,
             windows::tab_show,
             windows::close_app,
             updater::update_check,
@@ -279,8 +281,8 @@ fn main() {
             share_in_background(app.handle().clone(), sleeper);
             app.manage(updater::Found::default());
             app.manage(windows::Closing::default());
-            let detached = app.state::<App>().engine().detached();
-            windows::reopen(app.handle(), &detached);
+            app.manage(windows::Recent::default());
+            windows::arrange(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

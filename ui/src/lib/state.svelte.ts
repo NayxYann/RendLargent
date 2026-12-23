@@ -1,8 +1,9 @@
 import { api, ApiError, native, inApp } from './api'
-import { announce, showElsewhere, solo, type Go } from './windows'
-import type { Boot, Category, CategoryKind, Goal, HistoryRow, Kind, MonthView, Op, UpdateState } from './types'
+import { announce, here, placeOf, showElsewhere, type Go } from './windows'
+import type { Boot, Category, CategoryKind, Goal, HistoryRow, Kind, MonthView, Op, TabId, UpdateState } from './types'
 
-export type Page = 'couple' | 'perso' | 'ensemble' | 'epargne' | 'recherche' | 'reglages'
+export type Page = TabId | 'recherche' | 'reglages'
+export type Section = 'profils' | 'affichage' | 'categories' | 'partage' | 'donnees' | 'versions' | 'raccourcis' | 'effacer'
 
 export interface Action {
   label: string
@@ -26,7 +27,11 @@ export const app = $state({
   view: null as MonthView | null,
   history: [] as HistoryRow[],
   goals: [] as Goal[],
-  page: (solo ?? 'couple') as Page,
+  page: 'couple' as Page,
+  /** Onglet en route vers cette fenêtre, à montrer dès qu'il arrive. */
+  awaited: null as Page | null,
+  /** Page ouverte dans les réglages. */
+  section: 'profils' as Section,
   /** Sous-page des budgets : opérations du mois ou graphiques. */
   charts: false,
   /** Personne affichée dans le budget personnel. */
@@ -65,12 +70,14 @@ export async function reload() {
 
 /** Va à une page, même si elle est dans une autre fenêtre. */
 export function show(page: Page, to: Go = {}) {
-  const detached = (app.boot?.layout.detached ?? []).includes(page as never)
-  if (page === app.page || (!solo && !detached)) arrive(page, to)
-  else guard(async () => showElsewhere(page, detached, to))
+  const at = placeOf(page, app.boot?.layout)
+  if (at === here) arrive(page, to)
+  else guard(async () => showElsewhere(page, at, to))
 }
 export function arrive(page: Page, to: Go = {}) {
-  app.page = page
+  if (placeOf(page, app.boot?.layout) === here) app.page = page
+  else app.awaited = page
+  if (to.section) app.section = to.section
   if (to.who) app.who = to.who
   if (to.month) {
     app.charts = false

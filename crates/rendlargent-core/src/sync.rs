@@ -87,9 +87,13 @@ pub struct Device {
     /// qu'elles sont nouvelles.
     pub prepared: u64,
     pub sent_prepared: u64,
-    /// Ordre des onglets, et ceux qui ont leur propre fenêtre.
+    /// Ordre des onglets. Ceux d'une fenêtre détachée y gardent leur place.
     pub tabs: Vec<String>,
-    pub detached: Vec<String>,
+    /// Fenêtres détachées : numéro (« 1 » à « 3 ») → onglets, dans leur ordre.
+    pub windows: BTreeMap<String, Vec<String>>,
+    /// Jusqu'à la 0.0.4, une fenêtre n'avait qu'un onglet.
+    #[serde(skip_serializing)]
+    detached: Vec<String>,
 }
 
 /// Onglets existants, dans leur ordre d'origine.
@@ -112,28 +116,113 @@ impl Default for Device {
             prepared: 0,
             sent_prepared: 0,
             tabs: Vec::new(),
+            windows: BTreeMap::new(),
             detached: Vec::new(),
         }
     }
 }
 
 impl Device {
-    /// Ordre et fenêtres, sans doublon ni inconnu. La fenêtre principale garde
-    /// toujours au moins un onglet.
-    pub fn set_layout(&mut self, order: &[String], detached: &[String]) {
-        let mut tabs: Vec<String> = Vec::new();
-        for t in order.iter().map(String::as_str).chain(TABS) {
-            if TABS.contains(&t) && !tabs.iter().any(|x| x == t) {
-                tabs.push(t.into());
-            }
+    /// Remet la disposition au propre : tous les onglets, chacun à un seul
+    /// endroit, aucune fenêtre vide.
+    pub fn tidy_tabs(&mut self) {
+        for (i, page) in std::mem::take(&mut self.detached).into_iter().enumerate() {
+            self.windows
+                .entry((i + 1).to_string())
+                .or_insert_with(|| vec![page]);
         }
-        self.detached = tabs
-            .iter()
-            .filter(|t| detached.contains(t))
-            .take(TABS.len() - 1)
-            .cloned()
-            .collect();
+        let known = |seen: &mut Vec<String>, t: &str| {
+            let new = TABS.contains(&t) && !seen.iter().any(|x| x == t);
+            if new {
+                seen.push(t.into());
+            }
+            new
+        };
+        let mut tabs = Vec::new();
+        for t in self.tabs.iter().map(String::as_str).chain(TABS) {
+            known(&mut tabs, t);
+        }
         self.tabs = tabs;
+        let mut seen = Vec::new();
+        self.windows.retain(|slot, list| {
+            list.retain(|t| ["1", "2", "3"].contains(&slot.as_str()) && known(&mut seen, t));
+            !list.is_empty()
+        });
+        if self.main_tabs().next().is_none() {
+            self.windows.clear();
+        }
+    }
+
+    /// Onglets restés dans la fenêtre principale.
+    fn main_tabs(&self) -> impl Iterator<Item = &String> {
+        self.tabs
+            .iter()
+            .filter(|t| !self.windows.values().any(|w| w.contains(t)))
+    }
+
+    /// Déplace un onglet vers « main », une fenêtre (« 1 ») ou une nouvelle
+    /// (« new »), juste avant `before` ou à la fin. Renvoie la fenêtre d'arrivée.
+    /// `enabled` : onglets affichés ; la principale en garde toujours un.
+    pub fn move_tab(
+        &mut self,
+        page: &str,
+        to: &str,
+        before: Option<&str>,
+        enabled: &[&str],
+    ) -> Result<String> {
+        let old = self.clone();
+        self.tidy_tabs();
+        let from = self
+            .windows
+            .iter()
+            .find(|(_, w)| w.iter().any(|t| t == page))
+            .map(|(slot, w)| (slot.clone(), w.len()));
+        // Seul dans sa fenêtre, un onglet n'en ouvre pas une autre.
+        if let (Some((slot, 1)), "new") = (&from, to) {
+            return Ok(slot.clone());
+        }
+        for w in self.windows.values_mut() {
+            w.retain(|t| t != page);
+        }
+        let insert = |list: &mut Vec<String>| {
+            list.retain(|t| t != page);
+            let at = before
+                .and_then(|b| list.iter().position(|t| t == b))
+                .unwrap_or(list.len());
+            list.insert(at, page.into());
+        };
+        let slot = match to {
+            "main" => {
+                insert(&mut self.tabs);
+                "main".to_string()
+            }
+            "new" => {
+                let free = ["1", "2", "3"]
+                    .into_iter()
+                    .find(|s| self.windows.get(*s).is_none_or(Vec::is_empty));
+                let slot = free.unwrap_or("1").to_string();
+                insert(self.windows.entry(slot.clone()).or_default());
+                slot
+            }
+            slot => {
+                match self.windows.get_mut(slot) {
+                    Some(w) => insert(w),
+                    None => {
+                        *self = old;
+                        return Err(Error::refused("Cette fenêtre n'existe plus."));
+                    }
+                }
+                slot.to_string()
+            }
+        };
+        if !TABS.contains(&page) || !self.main_tabs().any(|t| enabled.contains(&t.as_str())) {
+            *self = old;
+            return Err(Error::refused(
+                "La fenêtre principale garde au moins un onglet.",
+            ));
+        }
+        self.tidy_tabs();
+        Ok(slot)
     }
 
     fn path(dir: &Path) -> PathBuf {

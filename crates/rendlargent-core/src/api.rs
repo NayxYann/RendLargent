@@ -110,10 +110,13 @@ struct ResetArg {
     folder: bool,
 }
 
-#[derive(Deserialize)]
-struct LayoutArg {
-    tabs: Vec<String>,
-    detached: Vec<String>,
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TabArg {
+    page: String,
+    /// « main », « new » ou le numéro d'une fenêtre.
+    to: String,
+    before: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -253,23 +256,29 @@ impl Engine {
         )
     }
 
-    /// Onglets qui ont leur propre fenêtre.
-    pub fn detached(&self) -> Vec<String> {
-        self.device.detached.clone()
+    /// Fenêtres détachées et leurs onglets.
+    pub fn windows(&mut self) -> std::collections::BTreeMap<String, Vec<String>> {
+        self.device.tidy_tabs();
+        self.device.windows.clone()
     }
 
-    /// Détache ou range un onglet. Renvoie s'il est détaché : la fenêtre
-    /// principale garde toujours le dernier.
-    pub fn set_detached(&mut self, page: &str, on: bool) -> Result<bool> {
-        let mut list = self.device.detached.clone();
-        list.retain(|p| p != page);
-        if on && list.len() + 1 < sync::TABS.len() {
-            list.push(page.into());
-        }
-        let order = self.device.tabs.clone();
-        self.device.set_layout(&order, &list);
+    /// Déplace un onglet ; renvoie la fenêtre où il se trouve maintenant.
+    pub fn move_tab(&mut self, page: &str, to: &str, before: Option<&str>) -> Result<String> {
+        let s = self.db()?.settings()?;
+        let mut enabled = vec!["couple", "perso"];
+        enabled.extend(s.overview.then_some("ensemble"));
+        enabled.extend(s.savings.then_some("epargne"));
+        let slot = self.device.move_tab(page, to, before, &enabled)?;
         self.device.save(&self.dir)?;
-        Ok(self.device.detached.iter().any(|p| p == page))
+        Ok(slot)
+    }
+
+    /// Remet tous les onglets d'une fenêtre dans la principale, à leur place.
+    pub fn collect_tabs(&mut self, slot: &str) -> Result<()> {
+        if self.device.windows.remove(slot).is_some() {
+            self.device.save(&self.dir)?;
+        }
+        Ok(())
     }
 
     /// Dossier choisi par l'utilisateur, pour créer ou rejoindre un partage.
@@ -442,9 +451,8 @@ impl Engine {
         let mut v = common;
         let hidden = self.hidden().unwrap_or_default();
         let share = self.share_view();
-        let mut device = self.device.clone();
-        device.set_layout(&self.device.tabs, &self.device.detached);
-        v["layout"] = json!({ "tabs": device.tabs, "detached": device.detached });
+        let windows = self.windows();
+        v["layout"] = json!({ "tabs": self.device.tabs, "windows": windows });
         match &self.store {
             Ok(s) => {
                 let mut people = s.people()?;
@@ -526,13 +534,12 @@ impl Engine {
                 self.reset(args(a)?)?;
                 return Ok(Value::Null);
             }
-            // Ordre des onglets et fenêtres séparées, propres à cet ordinateur.
-            "layout" => {
-                let x: LayoutArg = args(a)?;
-                self.device.set_layout(&x.tabs, &x.detached);
-                self.device.save(&self.dir)?;
-                return Ok(Value::Null);
+            // Disposition des onglets, propre à cet ordinateur.
+            "tab_move" => {
+                let x: TabArg = args(a)?;
+                return out(self.move_tab(&x.page, &x.to, x.before.as_deref())?);
             }
+            "tab_collect" => return out(self.collect_tabs(&args::<TabArg>(a)?.to)?),
             _ => {}
         }
         if cmd == "undo" || cmd == "redo" {

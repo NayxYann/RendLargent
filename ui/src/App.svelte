@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { inApp, native } from './lib/api'
+  import type { TabId } from './lib/types'
   import { app, arrive, ask, checkUpdate, dismiss, guard, hidden, installUpdate, reload, replay, send, show } from './lib/state.svelte'
-  import { attach, on, onChanged, onShow, solo } from './lib/windows'
+  import { collect, here, isMain, on, onChanged, onShow } from './lib/windows'
   import { colorOf } from './lib/people'
   import Dialogs from './parts/Dialogs.svelte'
   import Icon from './parts/Icon.svelte'
@@ -20,27 +21,34 @@
   import Secours from './pages/Secours.svelte'
 
   const s = $derived(app.boot?.settings)
-  const all: Record<string, Tab> = {
+  const all: Record<TabId, Tab> = {
     couple: { id: 'couple', label: 'Budget couple', icon: 'two', color: 'couple' },
     perso: { id: 'perso', label: 'Budget personnel', icon: 'person', color: 'perso' },
     ensemble: { id: 'ensemble', label: "Vue d'ensemble", icon: 'view', color: 'ensemble' },
     epargne: { id: 'epargne', label: 'Épargne', icon: 'savings', color: 'epargne' },
   }
+  const enabled = (t: TabId) => (t !== 'ensemble' || s?.overview) && (t !== 'epargne' || s?.savings)
   /** Onglets de cette fenêtre, dans l'ordre choisi. */
   const tabs = $derived.by(() => {
-    if (solo) return [all[solo]]
     const l = app.boot?.layout
-    const shown = (l?.tabs ?? []).filter((t) => (t !== 'ensemble' || s?.overview) && (t !== 'epargne' || s?.savings))
-    const here = shown.filter((t) => !l?.detached.includes(t))
-    return (here.length ? here : shown).map((t) => all[t])
+    if (!l) return []
+    const list = isMain ? l.tabs.filter((t) => !Object.values(l.windows).flat().includes(t)) : (l.windows[here] ?? [])
+    return list.filter(enabled).map((t) => all[t])
   })
-  // Un onglet parti dans sa fenêtre laisse la place à son voisin.
+  // L'onglet affiché part ailleurs : son voisin prend la place. Celui qui arrive se montre.
   $effect(() => {
-    if (!solo && app.boot && app.view && tabs.length && app.page in all && !tabs.some((t) => t.id === app.page)) app.page = tabs[0].id
+    const has = (p: string | null) => tabs.some((t) => t.id === p)
+    if (app.awaited && has(app.awaited)) { app.page = app.awaited; app.awaited = null }
+    else if (tabs.length && app.page in all && !has(app.page)) app.page = tabs[0].id
   })
-  // Une page désactivée dans les réglages n'a plus de fenêtre à elle.
+  // Pages désactivées dans les réglages : pas de fenêtre vide, et toujours un onglet
+  // dans la principale.
   $effect(() => {
-    if (solo && s && ((solo === 'ensemble' && !s.overview) || (solo === 'epargne' && !s.savings))) guard(() => attach(solo!, app.boot!.layout))
+    if (tabs.length || !app.boot || !app.view) return
+    const l = $state.snapshot(app.boot.layout)
+    if (isMain) guard(async () => { for (const slot of Object.keys(l.windows)) await collect(slot); await reload() })
+    else if (l.windows[here]) guard(() => collect())
+    else if (!inApp) window.close()
   })
   const accent = $derived(tabs.find((t) => t.id === app.page)?.color ?? 'neutre')
 
@@ -62,7 +70,7 @@
   })
 
   let view = $state<HTMLElement>()
-  $effect(() => { void app.page; void app.charts; view?.scrollTo(0, 0) })
+  $effect(() => { void app.page; void app.charts; void app.section; view?.scrollTo(0, 0) })
 
   onMount(() => {
     const mq = matchMedia('(prefers-color-scheme: dark)')
@@ -71,7 +79,7 @@
     reload()
       .then(() => {
         if (inApp) native('ready')
-        if (solo) return
+        if (!isMain) return
         if (app.boot?.settings?.autoUpdate && app.boot.settings.ready) checkUpdate()
       })
       .catch((e) => (app.fatal = String(e?.message ?? e)))
@@ -85,7 +93,7 @@
       onChanged(() => guard(reload)),
       onShow(arrive),
       on<string>('close-blocked', (why) => {
-        if (solo) return
+        if (!isMain) return
         ask("Vos dernières modifications n'ont pas été envoyées", `${why}\n\nElles sont bien enregistrées sur cet ordinateur et partiront au prochain démarrage. L'autre ordinateur ne les verra pas d'ici là.`, [
           { label: 'Réessayer', look: 'main', run: () => native('close_app', { force: false }) },
           { label: 'Fermer quand même', look: 'danger', run: () => native('close_app', { force: true }) },
@@ -108,7 +116,7 @@
       e.preventDefault()
       return void replay(k === 'y' || e.shiftKey ? 'redo' : 'undo')
     }
-    const tab = solo ? undefined : tabs[+k - 1]
+    const tab = tabs[+k - 1]
     if (tab) { e.preventDefault(); app.page = tab.id }
     else if (k === 's') { e.preventDefault(); send() }
     else if (k === 'f') { e.preventDefault(); show('recherche') }
@@ -125,7 +133,7 @@
 
 {#if app.fatal}
   <div class="empty"><h2>RendLargent n'a pas pu démarrer</h2><p>{app.fatal}</p></div>
-{:else if solo && app.boot && (app.boot.broken || app.boot.session === null || !s?.ready)}
+{:else if !isMain && app.boot && (app.boot.broken || app.boot.session === null || !s?.ready)}
   <div class="closed"><Icon name="lock" size={30} /><p>Session fermée. Ouvrez-la dans la fenêtre principale.</p></div>
 {:else if app.boot?.broken}
   <Secours />
@@ -133,20 +141,20 @@
   <Session />
 {:else if app.boot && !s?.ready}
   <Accueil />
-{:else if app.boot && app.view}
+{:else if app.boot && app.view && tabs.length}
   <div class="shell" style:--accent="var(--{accent})">
     <nav aria-label="Onglets">
-      {#if !solo}<button type="button" class="brand" title="Ouvrir la page du projet sur GitHub" onclick={() => guard(() => native('open_project'))}>RendLargent</button>{/if}
-      <Tabs {tabs} />
+      {#if isMain}<button type="button" class="brand" title="Ouvrir la page du projet sur GitHub" onclick={() => guard(() => native('open_project'))}>RendLargent</button>{/if}
+      <Tabs {tabs} {all} />
       <span class="grow"></span>
-      {#if !solo && app.update.status === 'disponible'}<button type="button" class="btn small" onclick={installUpdate}>Mettre à jour vers {app.update.version}</button>
+      {#if isMain && app.update.status === 'disponible'}<button type="button" class="btn small" onclick={installUpdate}>Mettre à jour vers {app.update.version}</button>
       {:else if app.update.status === 'telechargement'}<span class="small muted">Mise à jour : {Math.round(app.update.progress * 100)} %</span>{/if}
-      {#if !solo && app.boot.share?.conflicts.length}<button type="button" class="btn small" onclick={() => (app.modal = { type: 'conflicts' })}><Icon name="alert" size={16} />À vérifier : {app.boot.share.conflicts.length}</button>{/if}
-      {#if app.boot.share?.error}<button type="button" class="tool alert" title="Partage : {app.boot.share.error}" aria-label="Problème de partage" onclick={() => show('reglages')}><Icon name="alert" size={20} /></button>{/if}
+      {#if isMain && app.boot.share?.conflicts.length}<button type="button" class="btn small" onclick={() => (app.modal = { type: 'conflicts' })}><Icon name="alert" size={16} />À vérifier : {app.boot.share.conflicts.length}</button>{/if}
+      {#if app.boot.share?.error}<button type="button" class="tool alert" title="Partage : {app.boot.share.error}" aria-label="Problème de partage" onclick={() => show('reglages', { section: 'partage' })}><Icon name="alert" size={20} /></button>{/if}
       <SaveState />
       <button type="button" class="tool" disabled={!app.boot.undo} title={app.boot.undo ? `Annuler : ${app.boot.undo} (Ctrl + Z)` : 'Rien à annuler'} aria-label="Annuler la dernière action" onclick={() => replay('undo')}><Icon name="undo" size={20} /></button>
       <button type="button" class="tool" disabled={!app.boot.redo} title={app.boot.redo ? `Rétablir : ${app.boot.redo} (Ctrl + Y)` : 'Rien à rétablir'} aria-label="Rétablir l'action annulée" onclick={() => replay('redo')}><Icon name="redo" size={20} /></button>
-      {#if !solo}
+      {#if isMain}
       <span class="sep"></span>
       <button type="button" class="tool" aria-current={app.page === 'recherche' ? 'page' : undefined} title="Rechercher (Ctrl + F)" aria-label="Rechercher" onclick={() => (app.page = 'recherche')}><Icon name="search" size={20} /></button>
       <button type="button" class="tool" aria-current={app.page === 'reglages' ? 'page' : undefined} title="Réglages" aria-label="Réglages" onclick={() => (app.page = 'reglages')}><Icon name="settings" size={20} /></button>

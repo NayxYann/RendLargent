@@ -846,10 +846,7 @@ fn le_budget_prive_quitte_le_dossier_aussitot() {
 #[test]
 fn remise_a_neuf_avec_partage() {
     let (a, b, f) = pair("2026-12-22");
-    a.run(
-        "layout",
-        json!({ "tabs": ["epargne", "couple"], "detached": ["perso"] }),
-    );
+    a.run("tab_move", json!({ "page": "perso", "to": "new" }));
     assert!(a.fails("reset", json!({ "confirm": "oui" })).fields["confirm"].is_string());
     assert!(
         a.find(M, "Loyer").is_some(),
@@ -863,7 +860,7 @@ fn remise_a_neuf_avec_partage() {
     );
     assert_eq!(
         boot["layout"],
-        json!({ "tabs": ["couple", "perso", "ensemble", "epargne"], "detached": [] })
+        json!({ "tabs": ["couple", "perso", "ensemble", "epargne"], "windows": {} })
     );
     assert_eq!(boot["people"][0]["name"], "Personne 1");
     assert_eq!(
@@ -905,28 +902,50 @@ fn remise_a_neuf_avec_partage() {
 #[test]
 fn disposition_des_onglets() {
     let a = Pc::example("2026-12-22");
-    let set = |t: Value, d: Value| {
-        a.run("layout", json!({ "tabs": t, "detached": d }));
-        a.boot()["layout"].clone()
+    let go = |page: &str, to: &str, before: Value| {
+        a.run(
+            "tab_move",
+            json!({ "page": page, "to": to, "before": before }),
+        )
     };
+    let layout = |a: &Pc| a.boot()["layout"].clone();
+    // Deux onglets détachés, puis réunis dans l'ordre voulu.
+    assert_eq!(go("ensemble", "new", Value::Null), "1");
+    assert_eq!(go("epargne", "new", Value::Null), "2");
+    assert_eq!(go("epargne", "1", json!("ensemble")), "1");
     assert_eq!(
-        set(
-            json!(["epargne", "perso", "epargne", "pirate"]),
-            json!(["perso"])
-        ),
-        json!({ "tabs": ["epargne", "perso", "couple", "ensemble"], "detached": ["perso"] })
+        layout(&a)["windows"],
+        json!({ "1": ["epargne", "ensemble"] })
     );
     // La fenêtre principale garde toujours un onglet.
-    let all = json!(["couple", "perso", "ensemble", "epargne"]);
-    assert_eq!(
-        set(all.clone(), all.clone())["detached"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
+    go("perso", "1", Value::Null);
+    assert!(
+        a.fails("tab_move", json!({ "page": "couple", "to": "1" }))
+            .message
+            .contains("au moins un")
     );
+    assert!(
+        a.fails("tab_move", json!({ "page": "couple", "to": "9" }))
+            .message
+            .contains("n'existe plus")
+    );
+    let before = layout(&a);
     let a = a.reopen("2026-12-23");
-    assert_eq!(a.boot()["layout"]["tabs"], all, "retrouvée au démarrage");
+    assert_eq!(layout(&a), before, "retrouvée au démarrage");
+    // Tout remettre d'un coup : chacun retrouve sa place.
+    a.run("tab_collect", json!({ "to": "1" }));
+    assert_eq!(
+        layout(&a),
+        json!({ "tabs": ["couple", "perso", "ensemble", "epargne"], "windows": {} })
+    );
+    a.run(
+        "tab_move",
+        json!({ "page": "epargne", "to": "main", "before": "couple" }),
+    );
+    assert_eq!(
+        layout(&a)["tabs"],
+        json!(["epargne", "couple", "perso", "ensemble"])
+    );
 }
 
 #[test]

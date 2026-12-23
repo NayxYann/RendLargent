@@ -1,42 +1,62 @@
-//! Fenêtres : la principale, et une par onglet détaché (« page-perso »).
+//! Fenêtres : la principale, et jusqu'à trois autres qui portent les onglets
+//! détachés (« page-1 »…). La disposition est tenue par le moteur ; ici, on ouvre
+//! et on ferme les fenêtres pour qu'elles lui correspondent.
 //!
-//! Toutes partagent le même moteur. Quand l'une modifie le budget, les autres
-//! reçoivent « changed » et se rafraîchissent.
+//! Quand l'une modifie le budget, les autres reçoivent « changed ».
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rendlargent_core::sync::TABS;
 use serde_json::{Value, json};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WebviewWindowBuilder,
-    Window, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 
 use crate::{Answer, App, refused};
 
 const PREFIX: &str = "page-";
-/// Hauteur de la barre de titre et des onglets, où l'on peut déposer un onglet.
-const DROP_ZONE: f64 = 110.0;
+/// On dépose un onglet du haut de la fenêtre jusqu'un peu sous les siens.
+const BELOW: f64 = 75.0;
 
 /// Une fermeture est en cours : un second clic ferme sans attendre.
 #[derive(Default)]
 pub struct Closing(AtomicBool);
 
-fn label(page: &str) -> Answer<String> {
-    if TABS.contains(&page) {
-        Ok(format!("{PREFIX}{page}"))
+/// Fenêtres, de la dernière utilisée à la plus ancienne : quand deux se
+/// chevauchent, c'est celle du dessus qui reçoit l'onglet.
+#[derive(Default)]
+pub struct Recent(Mutex<Vec<String>>);
+
+fn label(slot: &str) -> String {
+    if slot == "main" {
+        "main".into()
     } else {
-        Err(refused("Onglet inconnu."))
+        format!("{PREFIX}{slot}")
     }
 }
 
-fn title(page: &str) -> &'static str {
-    match page {
-        "perso" => "Budget personnel",
-        "ensemble" => "Vue d'ensemble",
-        "epargne" => "Épargne",
-        _ => "Budget couple",
-    }
+/// Titre d'une fenêtre détachée, pour la barre des tâches.
+fn title(tabs: &[String]) -> String {
+    let names: Vec<&str> = tabs
+        .iter()
+        .map(|t| match t.as_str() {
+            "perso" => "Budget personnel",
+            "ensemble" => "Vue d'ensemble",
+            "epargne" => "Épargne",
+            _ => "Budget couple",
+        })
+        .collect();
+    format!("{} – RendLargent", names.join(", "))
+}
+
+/// La fenêtre où se trouve un onglet.
+fn place_of(windows: &BTreeMap<String, Vec<String>>, page: &str) -> String {
+    windows
+        .iter()
+        .find(|(_, tabs)| tabs.iter().any(|t| t == page))
+        .map_or_else(|| label("main"), |(slot, _)| label(slot))
 }
 
 /// Prévient les fenêtres. `from` : celle qui vient d'agir est déjà à jour.
@@ -44,51 +64,55 @@ pub fn changed(app: &AppHandle, from: &str) {
     let _ = app.emit("changed", from);
 }
 
-fn technical(e: tauri::Error) -> rendlargent_core::api::ApiError {
-    log::error!("fenêtre : {e}");
-    refused("La fenêtre n'a pas pu s'ouvrir.")
-}
-
-/// Ouvre la fenêtre d'un onglet. Mêmes réglages que la principale : WebView2
-/// l'exige pour toutes les fenêtres d'une application.
-fn open(app: &AppHandle, page: &str) -> Answer<WebviewWindow> {
-    let label = label(page)?;
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.set_focus();
-        return Ok(w);
-    }
+/// Mêmes réglages que la principale : WebView2 l'exige pour toutes les fenêtres
+/// d'une application.
+fn open(app: &AppHandle, slot: &str) -> tauri::Result<()> {
     let mut config = app
         .config()
         .app
         .windows
         .first()
         .cloned()
-        .ok_or_else(|| refused("Réglages de fenêtre absents."))?;
-    config.label = label;
-    config.title = format!("{} – RendLargent", title(page));
+        .unwrap_or_default();
+    config.label = label(slot);
     config.width = 1040.0;
     config.height = 780.0;
     config.min_width = Some(640.0);
     config.min_height = Some(480.0);
-    WebviewWindowBuilder::from_config(app, &config)
-        .and_then(|b| b.build())
-        .map_err(technical)
+    WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    Ok(())
 }
 
-/// Au démarrage : les fenêtres de la dernière fois, à leur place.
-pub fn reopen(app: &AppHandle, detached: &[String]) {
-    for page in detached {
-        if let Err(e) = open(app, page) {
-            log::warn!("fenêtre {page} non rouverte : {}", e.message);
+/// Ouvre et ferme ce qu'il faut pour suivre la disposition des onglets.
+pub fn arrange(app: &AppHandle) {
+    let wanted = app.state::<App>().engine().windows();
+    for (slot, tabs) in &wanted {
+        if app.get_webview_window(&label(slot)).is_none()
+            && let Err(e) = open(app, slot)
+        {
+            // Plutôt un onglet dans la principale qu'un onglet introuvable.
+            log::error!("fenêtre {slot} non ouverte : {e}");
+            let _ = app.state::<App>().engine().collect_tabs(slot);
+        }
+        if let Some(w) = app.get_webview_window(&label(slot)) {
+            let _ = w.set_title(&title(tabs));
         }
     }
-}
-
-pub fn close_all_pages(app: &AppHandle) {
-    for (label, w) in app.webview_windows() {
-        if label.starts_with(PREFIX) {
+    for (name, w) in app.webview_windows() {
+        if name
+            .strip_prefix(PREFIX)
+            .is_some_and(|slot| !wanted.contains_key(slot))
+        {
             let _ = w.destroy();
         }
+    }
+    changed(app, "");
+}
+
+fn raise(app: &AppHandle, label: &str) {
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
     }
 }
 
@@ -113,7 +137,7 @@ fn under_cursor(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<()> {
             size.width,
         ),
         fit(
-            c.y - 24.0 * scale,
+            c.y - 55.0 * scale,
             area.position.y,
             area.size.height,
             size.height,
@@ -121,86 +145,105 @@ fn under_cursor(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<()> {
     ))
 }
 
-/// Détache un onglet. `here` : la fenêtre apparaît sous la souris.
-#[tauri::command(async)]
-pub fn tab_open(app: AppHandle, state: State<App>, page: String, here: bool) -> Answer<()> {
-    label(&page)?;
-    if !state.engine().set_detached(&page, true)? {
-        return Err(refused("La fenêtre principale garde au moins un onglet."));
-    }
-    let w = match open(&app, &page) {
-        Ok(w) => w,
-        Err(e) => {
-            state.engine().set_detached(&page, false)?;
-            return Err(e);
-        }
+/// La fenêtre dont la barre d'onglets est sous la souris, et l'endroit visé
+/// (en pixels de cette fenêtre). `source` : celle d'où part l'onglet.
+fn target(app: &AppHandle, source: &str) -> Option<(String, f64)> {
+    let c = app.cursor_position().ok()?;
+    let recent = app.state::<Recent>();
+    let order = recent.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut list: Vec<(String, WebviewWindow)> = app.webview_windows().into_iter().collect();
+    list.sort_by_key(|(l, _)| order.iter().position(|o| o == l).unwrap_or(usize::MAX));
+    let inside = |at: PhysicalPosition<i32>, size: PhysicalSize<u32>| {
+        let (x, y) = (c.x - f64::from(at.x), c.y - f64::from(at.y));
+        (0.0..f64::from(size.width)).contains(&x) && (0.0..f64::from(size.height)).contains(&y)
     };
-    if here {
+    for (name, w) in list {
+        if w.is_minimized().unwrap_or(true) {
+            continue;
+        }
+        let (Ok(at), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+            continue;
+        };
+        if !inside(at, size) {
+            continue;
+        }
+        // Celle du dessus seulement : on ne dépose rien dans une fenêtre cachée.
+        let (Ok(at), Ok(scale)) = (w.inner_position(), w.scale_factor()) else {
+            return None;
+        };
+        let x = (c.x - f64::from(at.x)) / scale;
+        let y = (c.y - f64::from(at.y)) / scale;
+        return (name != source && y < BELOW).then_some((name, x));
+    }
+    None
+}
+
+/// Déplace un onglet et montre-le là où il arrive. `here` : une nouvelle
+/// fenêtre apparaît sous la souris.
+#[tauri::command(async)]
+pub fn tab_move(
+    app: AppHandle,
+    state: State<App>,
+    page: String,
+    to: String,
+    before: Option<String>,
+    here: bool,
+) -> Answer<()> {
+    let from = place_of(&state.engine().windows(), &page);
+    let label = label(&state.engine().move_tab(&page, &to, before.as_deref())?);
+    arrange(&app);
+    if label == from {
+        return Ok(());
+    }
+    let _ = app.emit("show", json!({ "window": label, "page": page }));
+    if here && let Some(w) = app.get_webview_window(&label) {
         let _ = under_cursor(&app, &w);
     }
-    let _ = w.set_focus();
-    changed(&app, "");
+    raise(&app, &label);
     Ok(())
 }
 
-/// Remet un onglet dans la fenêtre principale.
+/// Remet tous les onglets d'une fenêtre dans la principale.
 #[tauri::command(async)]
-pub fn tab_close(app: AppHandle, state: State<App>, page: String) -> Answer<()> {
-    let label = label(&page)?;
-    state.engine().set_detached(&page, false)?;
-    changed(&app, "");
-    let _ = app.emit("show", json!({ "window": "main", "page": page }));
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.destroy();
-    }
+pub fn tab_collect(app: AppHandle, state: State<App>, window: String) -> Answer<()> {
+    state.engine().collect_tabs(&window)?;
+    raise(&app, "main");
+    arrange(&app);
     Ok(())
 }
 
-/// Un onglet détaché vient d'être lâché : au-dessus des onglets de la fenêtre
-/// principale, il y retourne. Renvoie vrai dans ce cas.
+/// Pendant le glissement : montre où l'onglet se poserait dans une autre fenêtre.
 #[tauri::command(async)]
-pub fn tab_drop(app: AppHandle, state: State<App>, page: String) -> Answer<bool> {
-    let over = || -> tauri::Result<bool> {
-        let Some(main) = app.get_webview_window("main") else {
-            return Ok(false);
-        };
-        if main.is_minimized()? {
-            return Ok(false);
-        }
-        let (c, at, size) = (
-            app.cursor_position()?,
-            main.outer_position()?,
-            main.outer_size()?,
-        );
-        let (x, y) = (c.x - f64::from(at.x), c.y - f64::from(at.y));
-        Ok((0.0..f64::from(size.width)).contains(&x)
-            && (0.0..DROP_ZONE * main.scale_factor()?).contains(&y))
-    };
-    if !over().unwrap_or(false) {
-        return Ok(false);
+pub fn tab_hover(app: AppHandle, window: WebviewWindow, page: String) -> bool {
+    let found = target(&app, window.label());
+    let (to, x) = found.clone().unwrap_or_default();
+    let _ = app.emit("hover", json!({ "window": to, "page": page, "x": x }));
+    found.is_some()
+}
+
+/// Onglet lâché : la fenêtre survolée le reçoit. Renvoie faux s'il n'y en a pas.
+#[tauri::command(async)]
+pub fn tab_drop(app: AppHandle, window: WebviewWindow, page: String) -> bool {
+    let found = target(&app, window.label());
+    let _ = app.emit("hover", json!({ "window": "", "page": page, "x": 0 }));
+    if let Some((to, x)) = &found {
+        let _ = app.emit("dropped", json!({ "window": to, "page": page, "x": x }));
     }
-    tab_close(app.clone(), state, page)?;
-    Ok(true)
+    found.is_some()
+}
+
+/// Fenêtre d'un seul onglet, lâchée ailleurs : elle suit la souris.
+#[tauri::command(async)]
+pub fn window_here(app: AppHandle, window: WebviewWindow) -> Answer<()> {
+    under_cursor(&app, &window).map_err(|_| refused("La fenêtre n'a pas pu être déplacée."))
 }
 
 /// Va à une page, dans la fenêtre où elle se trouve.
 #[tauri::command(async)]
 pub fn tab_show(app: AppHandle, state: State<App>, page: String, go: Value) -> Answer<()> {
-    let detached = state.engine().detached();
-    let target = if detached.contains(&page) {
-        label(&page)?
-    } else {
-        "main".into()
-    };
+    let target = place_of(&state.engine().windows(), &page);
     let _ = app.emit("show", json!({ "window": target, "page": page, "go": go }));
-    if let Some(w) = app.get_webview_window(&target) {
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    raise(&app, &target);
     Ok(())
 }
 
@@ -234,14 +277,21 @@ fn close(app: &AppHandle) {
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
-    let page = window.label().strip_prefix(PREFIX);
-    match (event, page) {
-        // Fermer une fenêtre détachée range son onglet dans la principale.
-        (WindowEvent::CloseRequested { .. }, Some(page)) => {
+    let slot = window.label().strip_prefix(PREFIX);
+    match (event, slot) {
+        (WindowEvent::Focused(true), _) => {
+            if let Some(recent) = app.try_state::<Recent>() {
+                let mut list = recent.0.lock().unwrap_or_else(|e| e.into_inner());
+                list.retain(|l| l != window.label());
+                list.insert(0, window.label().into());
+            }
+        }
+        // Fermer une fenêtre détachée range tous ses onglets dans la principale.
+        (WindowEvent::CloseRequested { .. }, Some(slot)) => {
             if let Some(state) = app.try_state::<App>()
-                && let Err(e) = state.engine().set_detached(page, false)
+                && let Err(e) = state.engine().collect_tabs(slot)
             {
-                log::warn!("onglet {page} non rangé : {e}");
+                log::warn!("onglets de la fenêtre {slot} non rangés : {e}");
             }
             changed(app, "");
         }

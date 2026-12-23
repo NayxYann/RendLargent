@@ -8,6 +8,7 @@
 - **Alpha 0.0.3** : sessions, partage entre deux ordinateurs par un dossier chiffré.
 - **Alpha 0.0.4** : onglets déplaçables et détachables, envoi à la demande, remise à
   neuf.
+- **Alpha 0.0.5** : groupes d'onglets, réglages en pages.
 
 ## Idées pour la suite
 

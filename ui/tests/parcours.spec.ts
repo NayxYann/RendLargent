@@ -256,7 +256,11 @@ test('ranger les onglets et en détacher un', async () => {
   await page.keyboard.press('Enter')
   await expect(other.locator('header .big')).not.toHaveText(before)
 
-  // Et il revient avec les autres, à sa place.
+  // Un second onglet le rejoint, puis le groupe entier revient, chacun à sa place.
+  await button('Épargne').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Réunir avec Budget personnel' }).click()
+  await expect(other.locator('nav .tab')).toHaveText(['Budget personnel', 'Épargne'])
+  await expect.poll(names).toEqual(['Budget couple', "Vue d'ensemble"])
   await other.getByRole('button', { name: 'Remettre avec les autres' }).click()
   await expect.poll(names).toEqual(['Épargne', 'Budget couple', 'Budget personnel', "Vue d'ensemble"])
 
@@ -278,13 +282,17 @@ test('réglages', async () => {
   await expect(colors.getByRole('radio', { name: 'Orange' })).toBeDisabled()
   await colors.getByRole('radio', { name: 'Violet' }).click()
   await expect(page.locator('html')).toHaveAttribute('style', /--p1: ?#894ed6/)
+  // Une page par sujet, dans le menu de gauche.
+  await button('Affichage').click()
   await page.getByRole('switch', { name: /Onglet Épargne/ }).click()
   await expect(button('Épargne')).toHaveCount(0)
   await page.getByRole('radio', { name: 'Sombre' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sombre')
+  await button('Catégories').click()
   await button('Supprimer Loyer').click()
   await expect(page.getByText(/déjà servi/).first()).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sombre')
+  await button('Remise à zéro').click()
   // Réinitialiser demande de recopier la phrase.
   await button('Réinitialiser…').click()
   const erase = dialog().getByRole('button', { name: 'Tout effacer' })

@@ -19,7 +19,7 @@ async function until(f, what, seconds = 30) {
 
 const browser = await until(() => chromium.connectOverCDP('http://127.0.0.1:9333'), 'liaison avec la fenêtre', 60)
 const pages = () => browser.contexts().flatMap((c) => c.pages())
-/** Fenêtre principale, ou celle d'un onglet détaché. */
+/** Fenêtre principale, ou celle d'onglets détachés. */
 const find = (label) => until(async () => {
   for (const p of pages()) if ((await p.evaluate(() => window.__TAURI_INTERNALS__?.metadata.currentWindow.label)) === label) return p
 }, `fenêtre ${label}`)
@@ -37,8 +37,8 @@ if (step === 'premier') {
   check((await main.evaluate(() => navigator.language)).startsWith('fr'), 'interface du navigateur en français')
 
   await button(main, 'Budget personnel').click({ button: 'right' })
-  await main.getByRole('menuitem', { name: 'Ouvrir dans sa propre fenêtre' }).click()
-  const perso = await find('page-perso')
+  await main.getByRole('menuitem', { name: 'Ouvrir dans une nouvelle fenêtre' }).click()
+  const perso = await find('page-1')
   await until(async () => (await tabs(main)).length === 3, "l'onglet a quitté la fenêtre principale")
   check((await tabs(perso)).join() === 'Budget personnel', 'il a sa propre fenêtre')
 
@@ -58,21 +58,28 @@ if (step === 'premier') {
   await main.mouse.move(b.x + 60, b.y + 200)
   await main.mouse.move(b.x + 80, b.y + 320)
   await main.mouse.up()
-  await find('page-epargne')
+  await find('page-2')
   await until(async () => (await tabs(main)).length === 2, 'un onglet tiré à la souris se détache')
   check(true, 'un onglet tiré à la souris se détache')
+  // Un second onglet rejoint la première fenêtre détachée.
+  await button(main, "Vue d'ensemble").click({ button: 'right' })
+  await main.getByRole('menuitem', { name: 'Réunir avec Budget personnel' }).click()
+  await until(async () => (await tabs(perso)).length === 2 && (await tabs(main)).length === 1, "deux onglets réunis dans une fenêtre")
+  check(true, 'deux onglets réunis dans une fenêtre')
   // Fermeture normale de l'application, deux fenêtres détachées ouvertes.
   main.evaluate(() => window.__TAURI_INTERNALS__.invoke('close_app', { force: false })).catch(() => {})
 } else {
-  const perso = await find('page-perso')
-  await find('page-epargne')
-  check((await tabs(main)).length === 2, 'les fenêtres détachées sont revenues')
+  const perso = await find('page-1')
+  await find('page-2')
+  check((await tabs(main)).length === 1 && (await tabs(perso)).length === 2, 'les fenêtres détachées sont revenues')
+  await button(perso, 'Budget personnel').click()
   check(await perso.getByRole('row', { name: /Danse/ }).isVisible(), 'la saisie est là')
   await button(perso, 'Remettre avec les autres').click()
-  await until(async () => (await tabs(main)).length === 3, "l'onglet revient dans la principale")
-  check(true, "l'onglet revient dans la principale")
+  await until(async () => (await tabs(main)).length === 3, 'le groupe revient dans la principale')
+  check(true, 'le groupe revient dans la principale')
   // Remise à neuf : la fenêtre restante se ferme, retour au premier écran.
   await button(main, 'Réglages').click()
+  await button(main, 'Remise à zéro').click()
   await button(main, 'Réinitialiser…').click()
   await main.getByRole('dialog').getByRole('textbox').fill('tout effacer')
   await main.getByRole('dialog').getByRole('button', { name: 'Tout effacer' }).click()
